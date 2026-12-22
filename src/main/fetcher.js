@@ -89,29 +89,35 @@ async function pullRange(fh, url, start, end, signal, state) {
         throw new Error(`HTTP_${res.status}`);
       }
 
+      // 有些 CDN 会忽略起始偏移，回一段从别处开始的数据，必须核对
+      const cr = String(res.headers.get('content-range') || '');
+      const gotStart = Number((cr.match(/bytes\s+(\d+)-/i) || [])[1]);
+      if (Number.isFinite(gotStart) && gotStart !== start + written) {
+        if (res.body) await res.body.cancel();
+        throw new Error('RANGE_MISMATCH');
+      }
+
       const reader = res.body.getReader();
       let pos = start + written;
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-        if (value && value.length) {
-          await fh.write(value, 0, value.length, pos);
-          pos += value.length;
-          written = pos - start;
-          state.got += value.length;
-        }
+        if (!value || !value.length) continue;
+        await fh.write(value, 0, value.length, pos);
+        pos += value.length;
+        written = pos - start;
+        // 只累加真正落到新位置上的字节，重试不会重复计数
+        state.got += value.length;
       }
       if (written !== total) throw new Error('SHORT_READ');
       return;
     } catch (err) {
       if (signal && signal.aborted) throw err;
       attempt += 1;
-      if (attempt > 3) throw err;
-      // 璁℃暟鍥為€€锛岄伩鍏嶉噸璇曟妸杩涘害绠楅噸
-      state.got -= written;
-      written = 0;
+      if (attempt > 8) throw err;
+      // 断点续传：不清零 written，下次从已写位置接着要
       const limited = /LIMIT_/.test(String(err && err.message));
-      await sleep(limited ? 1500 * attempt : 400 * attempt * attempt);
+      await sleep(limited ? 1200 * Math.min(attempt, 4) : 300 * attempt);
     }
   }
 }
@@ -126,7 +132,7 @@ async function download(url, dest, opts = {}) {
   const { onProgress, signal } = opts;
 
   const { len, ranges } = await probeSize(url, signal);
-  const wanted = opts.connections ? Math.min(opts.connections, 64) : autoConnections(len);
+  const wanted = opts.connections ? Math.min(opts.connections, 256) : autoConnections(len);
   const parts = ranges && len ? Math.max(1, wanted) : 1;
 
   const state = { got: 0 };
@@ -137,7 +143,7 @@ async function download(url, dest, opts = {}) {
   if (onProgress) {
     timer = setInterval(() => {
       const now = Date.now();
-      const speed = ((state.got - lastGot) / MB) / Math.max(0.001, (now - lastTick) / 1000);
+      const speed = Math.max(0, ((state.got - lastGot) / MB) / Math.max(0.001, (now - lastTick) / 1000));
       lastTick = now;
       lastGot = state.got;
       onProgress({ got: state.got, total: len, speed, parts });
@@ -169,7 +175,26 @@ async function download(url, dest, opts = {}) {
         const end = Math.min(start + chunk - 1, len - 1);
         jobs.push(pullRange(fh, url, start, end, signal, state));
       }
-      await Promise.all(jobs);
+      try {
+        await Promise.all(jobs);
+      } catch (err) {
+        if (signal && signal.aborted) throw err;
+        // 分片彻底失败时退回单连接重下一遍，宁可慢也别整单作废
+        if (onProgress) onProgress({ got: 0, total: len, speed: 0, parts: 1 });
+        state.got = 0;
+        const res = await doFetch(url, { redirect: 'follow', headers: { 'user-agent': UA }, signal });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const reader = res.body.getReader();
+        let pos = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value || !value.length) continue;
+          await fh.write(value, 0, value.length, pos);
+          pos += value.length;
+          state.got = pos;
+        }
+      }
     }
   } finally {
     if (timer) clearInterval(timer);
@@ -177,7 +202,7 @@ async function download(url, dest, opts = {}) {
   }
 
   const bytes = state.got;
-  if (len && bytes !== len) throw new Error(`涓嬭浇涓嶅畬鏁达細${bytes}/${len}`);
+  if (len && bytes !== len) throw new Error(`下载不完整：${bytes}/${len}`);
   if (onProgress) onProgress({ got: bytes, total: len || bytes, speed: bytes / MB / ((Date.now() - started) / 1000), parts, done: true });
 
   return { bytes, parts, seconds: (Date.now() - started) / 1000 };

@@ -271,6 +271,14 @@ async function installDeb(item, log, connections = 0, signal) {
   });
 
   log(`✓ 下载完成 ${(bytes / 1048576).toFixed(1)} MB，${parts} 连接，${seconds.toFixed(1)} 秒，均速 ${(bytes / 1048576 / Math.max(0.1, seconds)).toFixed(2)} MB/s\n`);
+  // 先看包里声明的依赖，能提前告诉用户这包装不装得了
+  let depends = '';
+  try {
+    const meta = await sh('dpkg-deb', ['-I', dest], () => {});
+    const m = String(meta.out || '').match(/Depends:\s*(.+)/i);
+    if (m) depends = m[1].trim();
+  } catch (_) {}
+
   log('› 安装中，会弹出授权窗口\n');
 
   // apt 能顺带解决依赖，失败再退回 dpkg
@@ -279,17 +287,33 @@ async function installDeb(item, log, connections = 0, signal) {
     log('› apt 未成功，改用 dpkg 直接安装\n');
     res = await sh('pkexec', ['dpkg', '-i', dest], log);
   }
+  if (res.code !== 0) {
+    log('› 尝试补齐依赖后重试\n');
+    await sh('pkexec', ['apt-get', 'install', '-f', '-y'], log);
+    res = await sh('pkexec', ['dpkg', '-i', dest], log);
+  }
 
   try {
     fs.unlinkSync(dest);
   } catch (_) {}
 
   if (res.code === 0) return { ok: true, method: 'deb', target: pkg, bytes };
+
+  // 从输出里挑出真正的错误行，别让用户对着一屏乱码猜
+  const tail = String(res.out || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => /依赖|dependency|Depends|错误|error|E:|无法|冲突|conflict|not going to be installed|held/i.test(l))
+    .slice(-3)
+    .join(' / ');
+
   return {
     ok: false,
     method: 'deb',
-    error: `安装退出码 ${res.code}`,
-    hint: '可能是缺少依赖或被系统策略拦截，可手动执行 sudo apt install -f 修复依赖。'
+    error: `安装退出码 ${res.code}${tail ? '：' + tail : ''}`,
+    hint: depends
+      ? `这个包的依赖是「${depends}」。星火里不少包是给 deepin / UOS 打的，Debian 或 Ubuntu 上缺 deepin 专有组件，装不进去是包本身的问题，不是下载出错。`
+      : '可能是缺少依赖或被系统策略拦截，可手动执行 sudo apt install -f 修依赖。'
   };
 }
 
@@ -321,36 +345,62 @@ async function install(item, { log = () => {}, connections = 0, signal = null } 
   return { ok: false, error: '无自动安装方式', hint: '可通过官网手动下载安装包。' };
 }
 
-async function listUpdates() {
+async function installedDebVersions() {
+  const res = await sh('dpkg-query', ['-W', '-f=${Package}\t${Version}\n'], () => {});
+  const map = new Map();
+  if (res.code !== 0) return map;
+  for (const line of String(res.out || '').split(/\r?\n/)) {
+    const [p, v] = line.split('\t');
+    if (p && v) map.set(p.trim(), v.trim());
+  }
+  return map;
+}
+
+// 索引里每个条目的版本 vs 系统里 dpkg 实际装的版本
+async function listUpdates(catalog = []) {
   if (!isLinux) return { ok: false, updates: [], error: '当前系统不是 Linux' };
   try {
-    const res = await sh('flatpak', ['remote-ls', '--updates', '--columns=application,version'], () => {});
-    if (res.code !== 0) return { ok: false, updates: [], error: 'flatpak remote-ls 退出码 ' + res.code };
-    const updates = String(res.out || '')
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean)
-      .map((l) => {
-        const parts = l.split(/\s+/);
-        return { id: parts[0] || '', version: parts[1] || '' };
-      })
-      .filter((u) => u.id);
+    const inst = await installedDebVersions();
+    if (!inst.size) return { ok: true, updates: [] };
+    const updates = [];
+    for (const app of Array.isArray(catalog) ? catalog : []) {
+      const pkg = app.pkg || (app.install && app.install.deb);
+      if (!pkg || !inst.has(pkg)) continue;
+      const cur = inst.get(pkg);
+      const next = String(app.version || '').trim();
+      if (!next || next === cur) continue;
+      const cmp = await sh('dpkg', ['--compare-versions', cur, 'lt', next], () => {});
+      if (cmp.code === 0) {
+        updates.push({ id: app.id, pkg, name: app.name || app.cn || pkg, from: cur, version: next });
+      }
+    }
     return { ok: true, updates };
   } catch (e) {
     return { ok: false, updates: [], error: String((e && e.message) || e) };
   }
 }
 
-async function updatePackages(ids, log = () => {}) {
+async function updatePackages(ids, log = () => {}, catalog = []) {
   if (!isLinux) return { ok: false, error: '当前系统不是 Linux' };
   const list = Array.isArray(ids) ? ids.filter(Boolean) : [];
-  const args = ['update', '-y', '--user'];
-  if (list.length) args.push(...list);
-  log('› flatpak update ' + (list.length ? list.join(' ') : '(全部)') + '\n');
-  const res = await sh('flatpak', args, log);
-  if (res.code === 0) return { ok: true, updated: list };
-  const res2 = await sh('flatpak', ['update', '-y', ...list], log);
-  return res2.code === 0 ? { ok: true, updated: list } : { ok: false, error: 'flatpak 退出码 ' + res2.code };
+  if (!list.length) return { ok: true, updated: [] };
+  const pool = Array.isArray(catalog) ? catalog : [];
+  const updated = [];
+  const failed = [];
+  for (const id of list) {
+    const app = pool.find((a) => a.id === id || a.pkg === id);
+    if (!app) {
+      failed.push(id);
+      continue;
+    }
+    log(`› 更新 ${app.name || app.id}\n`);
+    const res = await install(app, { log });
+    if (res && res.ok) updated.push(id);
+    else failed.push(id);
+  }
+  return failed.length
+    ? { ok: false, updated, failed, error: `${failed.length} 个更新失败` }
+    : { ok: true, updated };
 }
 
 async function uninstall(item, { log = () => {} } = {}) {

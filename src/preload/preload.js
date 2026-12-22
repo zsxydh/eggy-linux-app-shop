@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('api', {
   install: (item) => ipcRenderer.invoke('sys:install', item),
   uninstall: (item) => ipcRenderer.invoke('sys:uninstall', item),
   checkUpdate: () => ipcRenderer.invoke('update:check'),
+  installUpdate: (url) => ipcRenderer.invoke('update:install', url),
   listUpdates: () => ipcRenderer.invoke('apps:updates'),
   updateApps: (ids) => ipcRenderer.invoke('apps:update', ids),
   openExternal: (url) => ipcRenderer.send('shell:open-external', url),

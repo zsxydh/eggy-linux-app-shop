@@ -113,8 +113,8 @@
               id="dl-conn"
               type="number"
               min="1"
-              max="64"
-              placeholder="预分配线程数 1 – 64"
+              max="256"
+              placeholder="预分配线程数 1 – 256"
               spellcheck="false"
             />
             <button class="btn" id="dl-conn-save">保存</button>
@@ -166,7 +166,8 @@
           </label>
           <div class="warp-row">
             <button class="btn" id="upd-check">检查更新</button>
-            <button class="btn primary hidden" id="upd-open">下载新版本</button>
+            <button class="btn primary hidden" id="upd-install">一键更新</button>
+            <button class="btn hidden" id="upd-open">打开发布页</button>
           </div>
           <pre class="warp-out" id="upd-out">当前版本 —</pre>
         </div>

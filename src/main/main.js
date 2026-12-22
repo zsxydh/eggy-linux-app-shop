@@ -302,8 +302,8 @@ ipcMain.handle('sys:install', async (event, item) => {
     const settings = readSettings();
     const turbo = Boolean(settings.turbo);
     const want = Math.floor(Number(settings.downloadConnections) || 0);
-    // 瓒呴珮閫熸ā寮忥細鎸夌敤鎴烽鍒嗛厤鐨勭嚎绋嬫暟璧帮紝1鈥?56锛涘叧鎺夊氨鎸夋枃浠跺ぇ灏忚嚜閫傚簲
-    const connections = turbo ? Math.max(1, Math.min(64, want || 32)) : 0;
+    // 超高模式按用户分配的线程数走，1–256；关掉就按文件大小自适应
+    const connections = turbo ? Math.max(1, Math.min(256, want || 128)) : 0;
     const result = await installer.install(item, { log, connections });
     if (!event.sender.isDestroyed()) event.sender.send('install:done', result);
     return result;
@@ -316,14 +316,14 @@ ipcMain.handle('sys:install', async (event, item) => {
 
 ipcMain.on('sys:cancel', () => installer.cancel());
 
-ipcMain.handle('apps:updates', async () => installer.listUpdates());
+ipcMain.handle('apps:updates', async () => installer.listUpdates(catalog.list()));
 
 ipcMain.handle('apps:update', async (event, ids) => {
   const log = (text) => {
     if (!event.sender.isDestroyed()) event.sender.send('install:log', String(text));
   };
   try {
-    return await installer.updatePackages(ids, log);
+    return await installer.updatePackages(ids, log, catalog.list());
   } catch (err) {
     return { ok: false, error: String((err && err.message) || err) };
   }
@@ -402,16 +402,47 @@ ipcMain.handle('update:check', async () => {
     const rel = await res.json();
     const latest = String(rel.tag_name || '').replace(/^v/i, '');
     const newer = cmpVer(latest, cur) > 0;
+    // 优先拿 .deb 资产，方便一键下载安装
+    let deb = '';
+    for (const a of Array.isArray(rel.assets) ? rel.assets : []) {
+      if (/\.deb$/i.test(String(a.name || ''))) {
+        deb = String(a.browser_download_url || '');
+        break;
+      }
+    }
     return {
       ok: true,
       current: cur,
       latest,
       newer,
+      deb,
       url: String(rel.html_url || ''),
       notes: String(rel.body || '').slice(0, 800)
     };
   } catch (e) {
     return { ok: false, current: cur, error: String((e && e.message) || e) };
+  }
+});
+
+// 下载新版 deb 并交给系统安装器，走的是和装应用同一条链路
+ipcMain.handle('update:install', async (event, url) => {
+  const log = (text) => {
+    if (!event.sender.isDestroyed()) event.sender.send('install:log', String(text));
+  };
+  try {
+    const target = String(url || '');
+    if (!/^https:\/\//i.test(target)) return { ok: false, error: '无效的更新地址' };
+    const r = await installer.installDeb(
+      { name: 'eggy 应用商店', install: { deb: 'appdock-update', url: target } },
+      log,
+      8
+    );
+    if (r && r.ok) {
+      if (!event.sender.isDestroyed()) event.sender.send('install:done', r);
+    }
+    return r;
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err) };
   }
 });
 
@@ -507,7 +538,7 @@ ipcMain.handle('warp:port', async (_e, port) => {
   });
 });
 
-/* ---------------- 缈昏瘧 ---------------- */
+/* ---------------- 翻译 ---------------- */
 
 ipcMain.handle('translate:text', async (_e, text, isHtml) => {
   // 本来就是中文的描述不再二次翻译，避免把中文翻成乱七八糟的东西
@@ -537,7 +568,7 @@ ipcMain.handle('translate:text', async (_e, text, isHtml) => {
     });
     return { ok: true, zh };
   } catch (err) {
-    return { ok: false, error: err.message || '缈昏瘧澶辫触' };
+    return { ok: false, error: err.message || '翻译失败' };
   }
 });
 

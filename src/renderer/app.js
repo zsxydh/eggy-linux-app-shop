@@ -353,7 +353,8 @@ function renderGrid() {
     all.addEventListener('click', async () => {
       all.disabled = true;
       all.textContent = '更新中…';
-      const r = await window.api.updateApps([]);
+      const ids = Array.from(updSet);
+      const r = await window.api.updateApps(ids);
       all.disabled = false;
       all.textContent = '全部更新';
       if (typeof toast === 'function') toast(r && r.ok ? '更新完成' : '更新失败');
@@ -446,14 +447,14 @@ function cardOf(app) {
   else foot.append(el('span', 'chip', '官网下载'));
   if ((app.tags || []).length) foot.append(el('span', 'chip', app.tags[0]));
 
-  if (state.cat === 'myapps' && updSet.has(app.install && app.install.flatpak ? app.install.flatpak : app.id)) {
+  if (state.cat === 'myapps' && updSet.has(app.id)) {
     foot.append(el('span', 'chip upd', '可更新'));
     const ub = el('button', 'btn sm upd-btn', '更新');
     ub.addEventListener('click', async (e) => {
       e.stopPropagation();
       ub.disabled = true;
       ub.textContent = '…';
-      const r = await window.api.updateApps([app.install && app.install.flatpak ? app.install.flatpak : app.id]);
+      const r = await window.api.updateApps([app.id]);
       if (typeof toast === 'function') toast(r && r.ok ? '已更新' : '更新失败');
       await refreshUpdates();
       renderGrid();
@@ -936,7 +937,7 @@ async function openSourceModal() {
   $('#api-base').value = (settings && settings.apiBase) || '';
   const turbo = Boolean(settings && settings.turbo);
   $('#turbo-toggle').checked = turbo;
-  $('#dl-conn').value = String(Math.floor(Number(settings && settings.downloadConnections)) || 32);
+  $('#dl-conn').value = String(Math.floor(Number(settings && settings.downloadConnections)) || 128);
   $('#dl-conn').disabled = !turbo;
   $('#proxy-input').value = (settings && settings.proxy) || '';
   $('#deepl-key').value = (settings && settings.deepLKey) || '';
@@ -1270,7 +1271,9 @@ if (__autoTr) __autoTr.addEventListener('change', (e) => {
   $('#btn-sync').addEventListener('click', runSync);
 
   const updOpen = document.getElementById('upd-open');
+  const updInstall = document.getElementById('upd-install');
   let updUrl = '';
+  let updDeb = '';
   async function runUpdateCheck(silent) {
     const out = document.getElementById('upd-out');
     if (!silent && out) out.textContent = '正在检查…';
@@ -1280,11 +1283,14 @@ if (__autoTr) __autoTr.addEventListener('change', (e) => {
       if (r.newer) {
         out.textContent = '发现新版本 ' + r.latest + '（当前 ' + r.current + '）';
         updUrl = r.url || '';
+        updDeb = r.deb || '';
         if (updOpen && updUrl) updOpen.classList.remove('hidden');
+        if (updInstall) updInstall.classList.toggle('hidden', !updDeb);
         if (silent && typeof toast === 'function') toast('发现新版本 ' + r.latest);
       } else {
         out.textContent = '已是最新版本 ' + r.current;
         if (updOpen) updOpen.classList.add('hidden');
+        if (updInstall) updInstall.classList.add('hidden');
       }
     } else {
       out.textContent = '当前版本 ' + ((r && r.current) || '?') + ' · ' + ((r && r.error) || '检查失败');
@@ -1293,6 +1299,17 @@ if (__autoTr) __autoTr.addEventListener('change', (e) => {
   const updBtn = document.getElementById('upd-check');
   if (updBtn) updBtn.addEventListener('click', () => runUpdateCheck(false));
   if (updOpen) updOpen.addEventListener('click', () => { if (updUrl) window.api.openExternal(updUrl); });
+  if (updInstall) {
+    updInstall.addEventListener('click', async () => {
+      if (!updDeb) return;
+      updInstall.disabled = true;
+      updInstall.textContent = '安装中…';
+      const r = await window.api.installUpdate(updDeb);
+      updInstall.disabled = false;
+      updInstall.textContent = '一键更新';
+      if (typeof toast === 'function') toast(r && r.ok ? '更新完成，重开应用生效' : (r && r.error) || '更新失败');
+    });
+  }
   setTimeout(() => { runUpdateCheck(true).catch(() => {}); }, 3000);
 
   window.api.onCatalogProgress((p) => {
