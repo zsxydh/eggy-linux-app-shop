@@ -12,6 +12,12 @@ files:
 
 asar: true
 compression: maximum
+npmRebuild: false
+asarUnpack:
+  - '**/node_modules/onnxruntime-node/**/*'
+  - '**/node_modules/@huggingface/**/*'
+
+artifactName: "${productName}-${version}-${arch}.${ext}"
 
 linux:
   target:

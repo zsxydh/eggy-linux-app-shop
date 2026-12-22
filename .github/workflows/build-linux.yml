@@ -21,15 +21,14 @@ jobs:
       - name: 校验数据
         run: npm run verify:data
 
-      - name: 打包 AppImage 与 deb
-        run: npx electron-builder --linux AppImage deb --publish never
+      - name: 打包 deb
+        run: npx electron-builder --linux deb --publish never
 
       - name: 上传构建产物
         uses: actions/upload-artifact@v4
         with:
           name: appdock-linux
           path: |
-            dist/*.AppImage
             dist/*.deb
 
       - name: 打 tag 时自动发布 Release
@@ -37,5 +36,4 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/*.AppImage
             dist/*.deb
