@@ -1,0 +1,40 @@
+appId: store.appdock.desktop
+productName: AppDock
+copyright: Copyright © 2026
+
+directories:
+  output: dist
+  buildResources: build
+
+files:
+  - src/**/*
+  - package.json
+
+asar: true
+compression: maximum
+
+linux:
+  target:
+    - AppImage
+    - deb
+  category: System
+  icon: build/icon.png
+  synopsis: Linux 应用商店
+  description: 收录常用 Linux 桌面软件，本地安装，无需联网浏览。
+  desktop:
+    entry:
+      Name: AppDock
+      Comment: Linux 应用商店
+      Categories: System;PackageManager;
+      Keywords: app;store;software;package;
+
+deb:
+  depends:
+    - libgtk-3-0
+    - libnotify4
+    - libnss3
+    - libxss1
+    - libxtst6
+    - xdg-utils
+    - libatspi2.0-0
+    - libsecret-1-0

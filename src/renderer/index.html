@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' data: appdock-icon:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'"
+    />
+    <title>eggy 应用商店</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="titlebar">
+      <div class="brand">
+        <img class="brand-mark" src="ui-icons/app.png" alt="" draggable="false" />
+        <span class="brand-name">eggy 应用商店</span>
+        <span class="brand-sub">Linux 桌面版</span>
+      </div>
+      <div class="drag"></div>
+      <div class="win-controls">
+        <button class="win-btn ico" id="btn-source" title="设置" aria-label="设置">
+          <img class="win-ico" src="icons96/78.png" alt="" draggable="false" />
+        </button>
+        <button class="win-btn ico" id="btn-theme" title="切换主题" aria-label="切换主题"><img class="win-ico" src="icons96/74.png" alt="" draggable="false" /></button>
+        <button class="win-btn ico" id="btn-min" title="最小化" aria-label="最小化">
+          <svg class="icon-svg" viewBox="0 0 24 24"><path d="M6.4 12h11.2" /></svg>
+        </button>
+        <button class="win-btn ico" id="btn-max" title="最大化" aria-label="最大化">
+          <svg class="icon-svg" viewBox="0 0 24 24"><rect x="5.4" y="5.4" width="13.2" height="13.2" rx="2.6" /><path d="M9.2 5.4v13.2M5.4 9.2h3.8" opacity="0.55" /></svg>
+        </button>
+        <button class="win-btn ico close" id="btn-close" title="关闭" aria-label="关闭">
+          <svg class="icon-svg" viewBox="0 0 24 24"><path d="M7.6 7.6l8.8 8.8M16.4 7.6l-8.8 8.8" /></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="layout">
+      <aside class="sidebar">
+        <nav class="cats" id="cats"></nav>
+        <div class="sync-box">
+          <button class="sync-btn" id="btn-sync">同步 Flathub 目录</button>
+          <div class="sync-note" id="sync-note">未同步</div>
+          <div class="sync-bar"><i id="sync-fill"></i></div>
+        </div>
+        <div class="sidebar-foot">
+          <div class="stat"><b id="stat-total">0</b> 款应用</div>
+          <div class="ver" id="ver">v0.1.0</div>
+        </div>
+      </aside>
+
+      <main class="main" id="main">
+        <header class="head">
+          <div class="head-text">
+            <h1 id="head-title">全部应用</h1>
+            <p class="sub" id="head-sub">正在载入…</p>
+          </div>
+          <div class="searchbox">
+            <span class="search-badge"><img src="icons96/41.png" alt="" draggable="false" /></span>
+            <input id="search" type="search" placeholder="搜索应用、标签或包名" spellcheck="false" autocomplete="off" />
+            <kbd>Ctrl K</kbd>
+          </div>
+        </header>
+
+        <div class="envbar hidden" id="envbar"></div>
+        <section class="grid" id="grid"></section>
+        <div class="empty hidden" id="empty">
+          <div class="empty-mark">
+            <svg class="icon-svg" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.2" /><path d="M15.7 15.7l3.7 3.7" /></svg>
+          </div>
+          <div>没有匹配的应用</div>
+          <div class="empty-tip">换个关键词，或看看别的分类</div>
+        </div>
+      </main>
+    </div>
+
+    <div class="overlay" id="overlay"></div>
+    <aside class="drawer" id="drawer" aria-hidden="true">
+      <div class="drawer-body" id="drawer-body"></div>
+    </aside>
+
+    <div class="toast" id="toast"></div>
+    <div class="ctxmenu" id="ctxmenu"></div>
+
+    <div class="modal-mask" id="modal-mask">
+      <div class="modal">
+        <div class="modal-head">
+          <h3>下载源</h3>
+          <button class="icon-btn" id="modal-close" aria-label="关闭">✕</button>
+        </div>
+        <p class="modal-desc">
+          Flathub 官方站点在国内时常抽风。切换后只影响当前用户的 flathub 仓库，装应用会走这里。
+        </p>
+        <div class="src-list" id="src-list"></div>
+        <div class="src-current" id="src-current"></div>
+        <div class="api-row">
+          <input
+            class="src-custom show"
+            id="api-base"
+            placeholder="Flathub 目录接口代理（可选，留空直连官方）"
+            spellcheck="false"
+          />
+          <button class="btn" id="api-save">保存</button>
+        </div>
+        <div class="turbo">
+          <label class="turbo-head">
+            <input type="checkbox" id="turbo-toggle" />
+            <span>超高速下载</span>
+            <em>多连接分片，单文件最快；关掉则按文件大小自适应</em>
+          </label>
+          <div class="api-row">
+            <input
+              class="src-custom show"
+              id="dl-conn"
+              type="number"
+              min="1"
+              max="256"
+              placeholder="预分配线程数 1 – 256"
+              spellcheck="false"
+            />
+            <button class="btn" id="dl-conn-save">保存</button>
+          </div>
+        </div>
+        <div class="turbo">
+          <label class="turbo-head">
+            <span>网络与代理</span>
+            <em>填 WARP 本地代理后，目录同步与下载全部走它</em>
+          </label>
+          <div class="api-row">
+            <input
+              class="src-custom show"
+              id="proxy-input"
+              placeholder="socks5://127.0.0.1:40000（留空直连）"
+              spellcheck="false"
+            />
+            <button class="btn" id="proxy-save">保存</button>
+          </div>
+          <div class="warp-row">
+            <button class="btn primary" id="warp-install">一键安装 WARP</button>
+            <button class="btn" id="warp-status">查状态</button>
+            <button class="btn" id="warp-connect">连接</button>
+            <button class="btn" id="warp-disconnect">断开</button>
+            <button class="btn" id="warp-register">注册设备</button>
+          </div>
+          <pre class="warp-out" id="warp-out">warp-cli：未检测</pre>
+        </div>
+        <div class="turbo">
+          <label class="turbo-head">
+            <span>描述翻译</span>
+            <em>只翻描述，不动名称。留空走免费通道，量小但够用</em>
+          </label>
+          <label class="autotr-row"><input type="checkbox" id="auto-tr" /><span>自动翻译应用描述（滚动到可见才翻译）</span></label>
+          <div class="api-row">
+            <input
+              class="src-custom show"
+              id="deepl-key"
+              placeholder="DeepL Free Key（可选，50 万字符/月）"
+              spellcheck="false"
+            />
+            <button class="btn" id="deepl-save">保存</button>
+          </div>
+        </div>
+        <div class="turbo">
+          <label class="turbo-head">
+            <span>版本更新</span>
+            <em>从 GitHub 发布页检查新版本</em>
+          </label>
+          <div class="warp-row">
+            <button class="btn" id="upd-check">检查更新</button>
+            <button class="btn primary hidden" id="upd-open">下载新版本</button>
+          </div>
+          <pre class="warp-out" id="upd-out">当前版本 —</pre>
+        </div>
+        <div class="modal-foot">
+          <button class="btn" id="src-test-all">全部测速</button>
+          <button class="btn primary" id="src-apply">应用</button>
+        </div>
+      </div>
+    </div>
+
+    <script src="app.js"></script>
+  </body>
+</html>

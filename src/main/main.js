@@ -1,0 +1,513 @@
+'use strict';
+
+const { app, BrowserWindow, ipcMain, shell, clipboard, protocol, session } = require('electron');
+const path = require('node:path');
+const fs = require('node:fs');
+const { execFile } = require('node:child_process');
+const installer = require('./installer');
+const { Catalog } = require('./catalog');
+const translate = require('./translate');
+
+const DATA_FILE = path.join(__dirname, '..', 'data', 'apps.json');
+
+// 固定用户数据目录：productName 改过之后默认路径会跟着变成中文目录，
+// 缓存、设置、图标就全"丢"了。这里钉死在 AppDock，避免中文路径踩坑。
+app.setPath('userData', path.join(app.getPath('appData'), 'AppDock'));
+const isDev = process.argv.includes('--dev');
+
+let win = null;
+let catalog = null;
+
+const settingsPath = () => path.join(app.getPath('userData'), 'settings.json');
+
+function readSettings() {
+  try {
+    return JSON.parse(fs.readFileSync(settingsPath(), 'utf8'));
+  } catch (_) {
+    return {};
+  }
+}
+
+function writeSettings(patch) {
+  const next = { ...readSettings(), ...(patch || {}) };
+  fs.mkdirSync(path.dirname(settingsPath()), { recursive: true });
+  fs.writeFileSync(settingsPath(), JSON.stringify(next, null, 2));
+  return next;
+}
+
+// 鏈湴鍥炬爣璧拌嚜瀹氫箟鍗忚锛岀渷寰楀紑 file:// 鏉冮檺
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'appdock-icon', privileges: { standard: true, secure: true, supportsFetchAPI: true } }
+]);
+
+function createWindow() {
+  // shot mode renders off-screen: no window, no taskbar entry, no focus steal
+  const shotMode = process.argv.includes('--shot');
+  win = new BrowserWindow({
+    width: 1260,
+    height: 860,
+    minWidth: 980,
+    minHeight: 660,
+    show: false,
+    frame: false,
+    skipTaskbar: shotMode,
+    // 鎴浘鏃舵妸绐楀彛鎸埌灞忓箷澶栵細鍙鎵嶄細鍚堟垚 fixed 娴眰锛屼絾浜哄湪灞忓箷涓婄湅涓嶅埌
+    ...(shotMode ? { x: -4000, y: -4000 } : {}),
+    icon: path.join(__dirname, '..', '..', 'build', 'icon.png'),
+    transparent: true,
+    hasShadow: false,
+    backgroundColor: '#00000000',
+    title: 'eggy 应用商店',
+    webPreferences: {
+      preload: path.join(__dirname, '..', 'preload', 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      spellcheck: false,
+      backgroundThrottling: false
+    }
+  });
+
+  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  if (!shotMode) win.once('ready-to-show', () => win.show());
+  if (isDev) win.webContents.openDevTools({ mode: 'detach' });
+
+  // 鐢熸垚鐣岄潰棰勮鎴浘锛歟lectron . --shot preview.png [--shot-detail]
+  const shotIndex = process.argv.indexOf('--shot');
+  if (shotIndex !== -1 && process.argv[shotIndex + 1]) {
+    const target = path.resolve(process.argv[shotIndex + 1]);
+    const withDetail = process.argv.includes('--shot-detail');
+    const withSource = process.argv.includes('--shot-source');
+    const withCtx = process.argv.includes('--shot-ctx');
+    const withSpeed = process.argv.includes('--shot-speed');
+    const withTurbo = process.argv.includes('--shot-turbo');
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    win.webContents.once('did-finish-load', () => {
+      setTimeout(async () => {
+        try {
+          // 鎴浘榛樿娣辫壊锛屽彧鏀?DOM锛岀粷涓嶅啓 localStorage 鈥斺€?閭ｄ細瑕嗙洊鐢ㄦ埛鑷繁閫夌殑涓婚
+          const shotTheme = process.argv.includes('--shot-light') ? 'light' : 'dark';
+          await win.webContents.executeJavaScript(
+            `document.documentElement.dataset.theme='${shotTheme}';`
+          );
+          if (process.argv.includes('--shot-en')) {
+            await win.webContents.executeJavaScript(`(() => {
+              const c = [...document.querySelectorAll('.cat')].find((x) =>
+                x.textContent.includes('Flathub')
+              );
+              if (c) c.click();
+            })()`);
+            await sleep(1000);
+          }
+          if (withDetail) {
+            await win.webContents.executeJavaScript("document.querySelector('.card')?.click()");
+            await sleep(600);
+          }
+          if (withSource || withSpeed) {
+            await win.webContents.executeJavaScript("document.getElementById('btn-source')?.click()");
+            await sleep(900);
+          }
+          if (withSpeed) {
+            await win.webContents.executeJavaScript("document.getElementById('src-test-all')?.click()");
+            await sleep(50000);
+          }
+          if (withTurbo) {
+            // only touch UI state, never the saved config
+            await win.webContents.executeJavaScript(`(() => {
+              const t = document.getElementById('turbo-toggle');
+              const n = document.getElementById('dl-conn');
+              if (t) t.checked = true;
+              if (n) { n.disabled = false; n.value = '256'; }
+            })()`);
+            await sleep(400);
+          }
+          if (withCtx) {
+            await win.webContents.executeJavaScript(`(() => {
+              const card = document.querySelector('.card');
+              if (!card) return;
+              const r = card.getBoundingClientRect();
+              card.dispatchEvent(new MouseEvent('contextmenu', {
+                bubbles: true,
+                clientX: Math.round(r.left + r.width / 2),
+                clientY: Math.round(r.top + r.height / 2)
+              }));
+            })()`);
+            await sleep(500);
+          }
+          // hidden windows skip compositing fixed layers; showInactive keeps focus elsewhere
+          if (!win.isVisible()) {
+            win.showInactive();
+            await sleep(400);
+          }
+          const image = await win.webContents.capturePage();
+          fs.writeFileSync(target, image.toPNG());
+          console.log(`screenshot: ${target}`);
+        } catch (err) {
+          console.error('screenshot failed', err);
+        }
+        app.quit();
+      }, 1400);
+    });
+  }
+
+  // external links go to the system browser, never a new window
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/i.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (e, url) => {
+    if (!url.startsWith('file://')) {
+      e.preventDefault();
+      if (/^https?:/i.test(url)) shell.openExternal(url);
+    }
+  });
+
+  // silently fill icons for built-in entries without blocking the UI
+  win.webContents.once('did-finish-load', () => {
+    setTimeout(() => ensureBuiltinIcons(), 1500);
+  });
+}
+
+app.whenReady().then(() => {
+  const settings = readSettings();
+  translate.init(app.getPath('userData'));
+  applyProxy(settings);
+  catalog = new Catalog(path.join(app.getPath('userData'), 'flathub'), {
+    apiBase: settings.apiBase || undefined,
+    iconBase: settings.iconBase || undefined
+  }).load();
+
+  protocol.handle('appdock-icon', (request) => {
+    try {
+      const url = new URL(request.url);
+      const name = path.basename(decodeURIComponent(url.pathname));
+      const file = path.join(catalog.iconDir, name);
+      if (!name.endsWith('.png') || !fs.existsSync(file)) {
+        return new Response('', { status: 404 });
+      }
+      return new Response(fs.readFileSync(file), {
+        headers: { 'content-type': 'image/png', 'cache-control': 'max-age=604800' }
+      });
+    } catch (_) {
+      return new Response('', { status: 400 });
+    }
+  });
+
+  createWindow();
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
+});
+
+/* ---------------- 绐楀彛鎺у埗 ---------------- */
+
+const senderWin = (event) => BrowserWindow.fromWebContents(event.sender) || win;
+
+ipcMain.on('win:minimize', (e) => senderWin(e).minimize());
+ipcMain.on('win:toggle-maximize', (e) => {
+  const w = senderWin(e);
+  w.isMaximized() ? w.unmaximize() : w.maximize();
+});
+ipcMain.on('win:close', (e) => senderWin(e).close());
+
+/* ---------------- 鏁版嵁 ---------------- */
+
+ipcMain.handle('data:load', () => {
+  try {
+    const raw = fs.readFileSync(DATA_FILE, 'utf8');
+    return JSON.parse(raw);
+  } catch (err) {
+    return { version: 0, apps: [], error: String(err && err.message) };
+  }
+});
+
+ipcMain.handle('env:info', () => ({
+  appVersion: app.getVersion(),
+  electron: process.versions.electron,
+  chrome: process.versions.chrome,
+  node: process.versions.node,
+  platform: process.platform,
+  arch: process.arch
+}));
+
+/* ---------------- 绯荤粺鑳藉姏 ---------------- */
+
+ipcMain.handle('sys:probe', async () => installer.probe());
+ipcMain.handle('sys:tools', async () => installer.detectTools());
+
+ipcMain.handle('sys:install', async (event, item) => {
+  const log = (text) => {
+    if (!event.sender.isDestroyed()) event.sender.send('install:log', String(text));
+  };
+  try {
+    const settings = readSettings();
+    const turbo = Boolean(settings.turbo);
+    const want = Math.floor(Number(settings.downloadConnections) || 0);
+    // 瓒呴珮閫熸ā寮忥細鎸夌敤鎴烽鍒嗛厤鐨勭嚎绋嬫暟璧帮紝1鈥?56锛涘叧鎺夊氨鎸夋枃浠跺ぇ灏忚嚜閫傚簲
+    const connections = turbo ? Math.max(1, Math.min(256, want || 128)) : 0;
+    const result = await installer.install(item, { log, connections });
+    if (!event.sender.isDestroyed()) event.sender.send('install:done', result);
+    return result;
+  } catch (err) {
+    const result = { ok: false, error: String(err && err.message) };
+    if (!event.sender.isDestroyed()) event.sender.send('install:done', result);
+    return result;
+  }
+});
+
+ipcMain.on('sys:cancel', () => installer.cancel());
+
+ipcMain.handle('apps:updates', async () => installer.listUpdates());
+
+ipcMain.handle('apps:update', async (event, ids) => {
+  const log = (text) => {
+    if (!event.sender.isDestroyed()) event.sender.send('install:log', String(text));
+  };
+  try {
+    return await installer.updatePackages(ids, log);
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err) };
+  }
+});
+
+ipcMain.handle('sys:uninstall', async (event, item) => {
+  const log = (text) => {
+    if (!event.sender.isDestroyed()) event.sender.send('install:log', String(text));
+  };
+  try {
+    const result = await installer.uninstall(item, { log });
+    if (!event.sender.isDestroyed()) event.sender.send('install:done', result);
+    return result;
+  } catch (err) {
+    return { ok: false, error: String(err && err.message) };
+  }
+});
+
+/* ---------------- Flathub 婧?---------------- */
+
+ipcMain.handle('flatpak:remotes', async () => installer.listRemotes());
+
+ipcMain.handle('flatpak:set-remote', async (event, url) => {
+  const log = (text) => {
+    if (!event.sender.isDestroyed()) event.sender.send('install:log', String(text));
+  };
+  return installer.setRemoteUrl(url, log);
+});
+
+ipcMain.handle('net:probe', async (_e, url) => installer.probeRepo(url));
+
+/* ---------------- Flathub 鐩綍 ---------------- */
+
+ipcMain.handle('catalog:status', () => (catalog ? catalog.status() : null));
+ipcMain.handle('catalog:list', () => (catalog ? catalog.list() : []));
+
+/* 璇诲唴缃洰褰曢噷鐨?flatpak 鍖呭悕 */
+function builtinFlatpakIds() {
+  try {
+    const data = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+    return (data.apps || []).map((a) => a.install && a.install.flatpak).filter(Boolean);
+  } catch (_) {
+    return [];
+  }
+}
+
+async function ensureBuiltinIcons() {
+  if (!catalog || catalog.running) return { ok: false, skipped: true };
+  const send = (payload) => {
+    if (win && !win.isDestroyed()) win.webContents.send('catalog:progress', payload);
+  };
+  return catalog.syncIds(builtinFlatpakIds(), { onProgress: send });
+}
+
+ipcMain.handle('catalog:ensure', async () => ensureBuiltinIcons());
+
+ipcMain.handle('catalog:sync', async (event, opts) => {
+  if (!catalog) return { ok: false, error: '鐩綍鏈垵濮嬪寲' };
+  const send = (payload) => {
+    if (!event.sender.isDestroyed()) event.sender.send('catalog:progress', payload);
+  };
+  return catalog.sync({ ...(opts || {}), onProgress: send });
+});
+
+ipcMain.on('catalog:cancel', () => {
+  if (catalog) catalog.cancel();
+});
+
+/* ---------------- 璁剧疆 ---------------- */
+
+function cmpVer(a, b) {
+  const pa = String(a || '').split('.').map((x) => parseInt(x, 10) || 0);
+  const pb = String(b || '').split('.').map((x) => parseInt(x, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    const x = pa[i] || 0;
+    const y = pb[i] || 0;
+    if (x !== y) return x - y;
+  }
+  return 0;
+}
+
+ipcMain.handle('update:check', async () => {
+  const cur = app.getVersion();
+  const repo = 'zsxydh/eggy-linux-app-shop';
+  try {
+    const { net } = require('electron');
+    const res = await net.fetch('https://api.github.com/repos/' + repo + '/releases/latest', {
+      headers: { 'User-Agent': 'appdock', Accept: 'application/vnd.github+json' }
+    });
+    if (!res.ok) {
+      return { ok: false, current: cur, error: res.status === 404 ? '发布页还没有版本' : 'HTTP ' + res.status };
+    }
+    const rel = await res.json();
+    const latest = String(rel.tag_name || '').replace(/^v/i, '');
+    const newer = cmpVer(latest, cur) > 0;
+    return {
+      ok: true,
+      current: cur,
+      latest,
+      newer,
+      url: String(rel.html_url || ''),
+      notes: String(rel.body || '').slice(0, 800)
+    };
+  } catch (e) {
+    return { ok: false, current: cur, error: String((e && e.message) || e) };
+  }
+});
+
+ipcMain.on('shell:open-external', (_e, url) => {
+  const u = String(url || '');
+  if (/^https?:\/\//i.test(u)) require('electron').shell.openExternal(u);
+});
+
+ipcMain.handle('settings:get', () => readSettings());
+
+// 涓婚瑕佸悓姝ヨ锛氬紓姝ヤ細璁╃獥鍙ｅ厛闂竴涓嬫繁鑹插啀鍙樼櫧
+ipcMain.on('settings:theme-sync', (e) => {
+  try {
+    e.returnValue = String(readSettings().theme || '');
+  } catch (_) {
+    e.returnValue = '';
+  }
+});
+
+ipcMain.handle('settings:set', (_e, patch) => {
+  const next = writeSettings(patch);
+  if (catalog && patch && ('apiBase' in patch || 'iconBase' in patch)) {
+    catalog.setBases(next.apiBase, next.iconBase);
+  }
+  if (patch && 'proxy' in patch) applyProxy(next);
+  return next;
+});
+
+/* ---------------- 浠ｇ悊锛氳蛋绯荤粺 --------- */
+
+function applyProxy(s) {
+  const rules = String((s && s.proxy) || '').trim();
+  const cfg = rules ? { proxyRules: rules, proxyBypassRules: '<local>' } : { mode: 'direct' };
+  return session.defaultSession.setProxy(cfg).catch(() => {});
+}
+
+/* ---------------- WARP 鎺у埗 ---------------- */
+
+const WARP_ALLOWED = new Set([
+  'status',
+  'connect',
+  'disconnect',
+  'reconnect',
+  'registration new',
+  'registration show',
+  'registration delete',
+  'mode warp',
+  'mode doh',
+  'mode warp+doh',
+  'mode proxy',
+  'tunnel stats'
+]);
+
+ipcMain.handle('warp:install', async () => {
+  if (process.platform !== 'linux') {
+    return { ok: false, out: 'Cloudflare WARP 只能在 Linux 上安装，当前系统是 ' + process.platform + '。' };
+  }
+  const script = [
+    'curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg',
+    'echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(lsb_release -cs) main" > /etc/apt/sources.list.d/cloudflare-client.list',
+    'apt-get update',
+    'DEBIAN_FRONTEND=noninteractive apt-get install -y cloudflare-warp'
+  ].join(' && ');
+  const run = (cmd, args) => new Promise((resolve) => {
+    execFile(cmd, args, { timeout: 900000, maxBuffer: 8 << 20 }, (err, stdout, stderr) => {
+      const out = [stdout, stderr].filter(Boolean).join('\n').trim();
+      if (err) resolve({ ok: false, out: out || String(err.message) });
+      else resolve({ ok: true, out: out || '安装完成' });
+    });
+  });
+  if (fs.existsSync('/usr/bin/pkexec')) return run('pkexec', ['bash', '-c', script]);
+  if (fs.existsSync('/usr/bin/sudo')) return run('sudo', ['-n', 'bash', '-c', script]);
+  return { ok: false, out: '没有找到 pkexec 或 sudo，请用 root 手动执行安装命令。' };
+});
+
+ipcMain.handle('warp:run', async (_e, cmd) => {
+  const c = String(cmd || '').trim();
+  if (!WARP_ALLOWED.has(c)) return { ok: false, out: '涓嶅厑璁哥殑鍛戒护' };
+  const args = c.split(/\s+/);
+  return new Promise((resolve) => {
+    execFile('warp-cli', args, { timeout: 20000 }, (err, stdout, stderr) => {
+      const out = String(stdout || '').trim() || String(stderr || '').trim();
+      if (err && !out) return resolve({ ok: false, out: err.message });
+      resolve({ ok: !err, out });
+    });
+  });
+});
+
+ipcMain.handle('warp:port', async (_e, port) => {
+  const p = Math.max(1, Math.min(65535, Math.floor(Number(port) || 40000)));
+  return new Promise((resolve) => {
+    execFile('warp-cli', ['proxy', 'port', String(p)], { timeout: 20000 }, (err, stdout, stderr) => {
+      const out = String(stdout || '').trim() || String(stderr || '').trim();
+      resolve({ ok: !err, out, port: p });
+    });
+  });
+});
+
+/* ---------------- 缈昏瘧 ---------------- */
+
+ipcMain.handle('translate:text', async (_e, text, isHtml) => {
+  // 本来就是中文的描述不再二次翻译，避免把中文翻成乱七八糟的东西
+  if (/[\u4e00-\u9fff]/.test(String(text || ''))) {
+    return { ok: true, zh: String(text || ''), engine: 'native' };
+  }
+  const __cached = translate.cacheGet(String(text || ''));
+  if (__cached) return { ok: true, zh: __cached, engine: 'cache' };
+  try {
+    if (readSettings().autoTranslate !== false) {
+      const { translateLocal } = require('./localTranslate');
+      const local = await translateLocal(text, app.getPath('userData'));
+      if (local) {
+        translate.cacheSet(String(text || ''), local);
+        return { ok: true, zh: local, engine: 'local' };
+      }
+    }
+  } catch (_) {
+    /* 本地引擎还没下好模型或加载失败时，静默退回在线通道 */
+  }
+
+  const s = readSettings();
+  try {
+    const zh = await translate.translateText(String(text || ''), {
+      deepLKey: String(s.deepLKey || '').trim(),
+      html: Boolean(isHtml)
+    });
+    return { ok: true, zh };
+  } catch (err) {
+    return { ok: false, error: err.message || '缈昏瘧澶辫触' };
+  }
+});
+
+/* ---------------- 鏉傞」 ---------------- */
+
+ipcMain.on('clipboard:write', (_e, text) => clipboard.writeText(String(text || '')));
+ipcMain.on('shell:open', (_e, url) => {
+  if (/^https?:/i.test(String(url))) shell.openExternal(String(url));
+});

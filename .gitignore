@@ -1,0 +1,16 @@
+node_modules/
+dist/
+build/*.png
+!build/icon.png
+*.log
+.DS_Store
+
+# 原始 1536px 贴图包（130MB，打包不需要，前端已改用 icons96）
+icons/
+_models/
+worker/
+*.deb
+*.AppImage
+preview*.png
+_dl/
+preview-icons/

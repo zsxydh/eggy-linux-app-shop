@@ -1,0 +1,23 @@
+{
+  "name": "appdock",
+  "productName": "eggy 应用商店",
+  "version": "0.1.0",
+  "description": "Linux 桌面应用商店，界面与数据全部打包进应用",
+  "main": "src/main/main.js",
+  "author": "zhangky",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --dev",
+    "pack:linux": "electron-builder --linux AppImage deb",
+    "pack:dir": "electron-builder --dir",
+    "verify:data": "node scripts/verify-data.mjs"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "^4.3.2"
+  }
+}
