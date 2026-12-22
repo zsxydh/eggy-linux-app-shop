@@ -23,6 +23,7 @@ linux:
   target:
     - AppImage
     - deb
+  maintainer: zhangky <zhangky12378@users.noreply.github.com>
   category: System
   icon: build/icon.png
   synopsis: Linux 应用商店
