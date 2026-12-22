@@ -29,6 +29,11 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.on('catalog:progress', handler);
     return () => ipcRenderer.removeListener('catalog:progress', handler);
   },
+  onCatalogRefreshed: (cb) => {
+    const handler = (_e, payload) => cb(payload);
+    ipcRenderer.on('catalog:refreshed', handler);
+    return () => ipcRenderer.removeListener('catalog:refreshed', handler);
+  },
 
   settingsGet: () => ipcRenderer.invoke('settings:get'),
   settingsSet: (patch) => ipcRenderer.invoke('settings:set', patch),

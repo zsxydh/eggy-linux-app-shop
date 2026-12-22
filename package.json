@@ -1,8 +1,8 @@
 {
   "name": "appdock",
   "productName": "eggy 应用商店",
-  "version": "0.1.5",
-  "description": "Linux 桌面应用商店，界面与数据全部打包进应用",
+  "version": "0.2.0",
+  "description": "Linux 桌面应用商店：星火全库聚合索引，本地缓存，前端搜索",
   "main": "src/main/main.js",
   "author": "zhangky",
   "license": "MIT",

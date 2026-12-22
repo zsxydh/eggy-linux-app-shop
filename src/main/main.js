@@ -5,7 +5,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { execFile } = require('node:child_process');
 const installer = require('./installer');
-const { Catalog } = require('./catalog');
+const { IndexStore } = require('./indexStore');
 const translate = require('./translate');
 
 const DATA_FILE = path.join(__dirname, '..', 'data', 'apps.json');
@@ -145,7 +145,7 @@ function createWindow() {
           console.error('screenshot failed', err);
         }
         app.quit();
-      }, 1400);
+      }, 4000);
     });
   }
 
@@ -161,10 +161,7 @@ function createWindow() {
     }
   });
 
-  // silently fill icons for built-in entries without blocking the UI
-  win.webContents.once('did-finish-load', () => {
-    setTimeout(() => ensureBuiltinIcons(), 1500);
-  });
+  // 索引刷新由 whenReady 里的 catalog.refresh() 统一负责，这里不再重复拉
 }
 
 // Linux：装好后第一次启动时，在用户桌面放一个启动快捷方式
@@ -208,20 +205,41 @@ app.whenReady().then(() => {
   const settings = readSettings();
   translate.init(app.getPath('userData'));
   applyProxy(settings);
-  catalog = new Catalog(path.join(app.getPath('userData'), 'flathub'), {
-    apiBase: settings.apiBase || undefined,
-    iconBase: settings.iconBase || undefined
+  catalog = new IndexStore(path.join(app.getPath('userData'), 'index'), {
+    fallback: path.join(__dirname, '..', 'data', 'index-fallback.json')
   }).load();
 
-  protocol.handle('appdock-icon', (request) => {
+  // 每次启动拉一次，失败就用本地缓存，不阻塞开窗
+  catalog
+    .refresh()
+    .then((r) => {
+      if (r && r.ok && win && !win.isDestroyed()) {
+        win.webContents.send('catalog:refreshed', { total: r.total, source: r.source });
+      }
+    })
+    .catch(() => {});
+
+  protocol.handle('appdock-icon', async (request) => {
     try {
       const url = new URL(request.url);
       const name = path.basename(decodeURIComponent(url.pathname));
-      const file = path.join(catalog.iconDir, name);
-      if (!name.endsWith('.png') || !fs.existsSync(file)) {
-        return new Response('', { status: 404 });
+      if (!name.endsWith('.png')) return new Response('', { status: 404 });
+      const cached = path.join(catalog.iconDir, name);
+      if (fs.existsSync(cached)) {
+        return new Response(fs.readFileSync(cached), {
+          headers: { 'content-type': 'image/png', 'cache-control': 'max-age=604800' }
+        });
       }
-      return new Response(fs.readFileSync(file), {
+      const pkg = name.replace(/\.png$/, '');
+      const remote = catalog.iconUrl(pkg);
+      if (!remote) return new Response('', { status: 404 });
+      const res = await fetch(remote, { headers: { 'user-agent': 'AppDock/1.0' } });
+      if (!res.ok) return new Response('', { status: 404 });
+      const buf = Buffer.from(await res.arrayBuffer());
+      try {
+        fs.writeFileSync(cached, buf);
+      } catch (_) {}
+      return new Response(buf, {
         headers: { 'content-type': 'image/png', 'cache-control': 'max-age=604800' }
       });
     } catch (_) {
@@ -337,42 +355,25 @@ ipcMain.handle('flatpak:set-remote', async (event, url) => {
 
 ipcMain.handle('net:probe', async (_e, url) => installer.probeRepo(url));
 
-/* ---------------- Flathub 鐩綍 ---------------- */
+/* ---------------- 聚合索引 ---------------- */
 
 ipcMain.handle('catalog:status', () => (catalog ? catalog.status() : null));
 ipcMain.handle('catalog:list', () => (catalog ? catalog.list() : []));
 
-/* 璇诲唴缃洰褰曢噷鐨?flatpak 鍖呭悕 */
-function builtinFlatpakIds() {
-  try {
-    const data = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
-    return (data.apps || []).map((a) => a.install && a.install.flatpak).filter(Boolean);
-  } catch (_) {
-    return [];
-  }
-}
+ipcMain.handle('catalog:ensure', async () => ({ ok: true, skipped: true }));
 
-async function ensureBuiltinIcons() {
-  if (!catalog || catalog.running) return { ok: false, skipped: true };
-  const send = (payload) => {
-    if (win && !win.isDestroyed()) win.webContents.send('catalog:progress', payload);
-  };
-  return catalog.syncIds(builtinFlatpakIds(), { onProgress: send });
-}
-
-ipcMain.handle('catalog:ensure', async () => ensureBuiltinIcons());
-
-ipcMain.handle('catalog:sync', async (event, opts) => {
-  if (!catalog) return { ok: false, error: '鐩綍鏈垵濮嬪寲' };
+ipcMain.handle('catalog:sync', async (event) => {
+  if (!catalog) return { ok: false, error: '索引未初始化' };
   const send = (payload) => {
     if (!event.sender.isDestroyed()) event.sender.send('catalog:progress', payload);
   };
-  return catalog.sync({ ...(opts || {}), onProgress: send });
+  send({ phase: 'list', done: 0, total: 0, message: '拉取聚合索引' });
+  const res = await catalog.refresh();
+  send({ phase: 'done', done: res.total || 0, total: res.total || 0, message: res.ok ? `索引已更新，共 ${res.total} 个应用` : '拉取失败，继续用本地缓存' });
+  return res;
 });
 
-ipcMain.on('catalog:cancel', () => {
-  if (catalog) catalog.cancel();
-});
+ipcMain.on('catalog:cancel', () => {});
 
 /* ---------------- 璁剧疆 ---------------- */
 
@@ -432,9 +433,6 @@ ipcMain.on('settings:theme-sync', (e) => {
 
 ipcMain.handle('settings:set', (_e, patch) => {
   const next = writeSettings(patch);
-  if (catalog && patch && ('apiBase' in patch || 'iconBase' in patch)) {
-    catalog.setBases(next.apiBase, next.iconBase);
-  }
   if (patch && 'proxy' in patch) applyProxy(next);
   return next;
 });

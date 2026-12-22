@@ -92,27 +92,28 @@ function tileOf(app) {
   return img;
 }
 
-/* 内置目录 + 同步回来的 Flathub 全库，按 flatpak 包名去重，内置条目借用同步到的图标 */
+/* 内置精选 + 聚合索引全库，按 deb 包名去重，精选条目借用索引里的图标 */
 function allApps() {
-  const byFlatpak = new Map();
+  const byPkg = new Map();
   for (const e of state.extras) {
-    if (e.install && e.install.flatpak) byFlatpak.set(e.install.flatpak, e);
+    if (e.install && e.install.deb) byPkg.set(e.install.deb, e);
   }
 
   const seen = new Set();
   const out = [];
   for (const a of state.apps) {
-    const fp = a.install && a.install.flatpak;
-    if (fp) {
-      seen.add(fp);
-      const hit = byFlatpak.get(fp);
+    const pkg = a.install && a.install.deb;
+    if (pkg) {
+      seen.add(pkg);
+      const hit = byPkg.get(pkg);
       out.push(hit && hit.icon && !a.icon ? { ...a, icon: hit.icon } : a);
     } else {
       out.push(a);
     }
   }
   for (const e of state.extras) {
-    if (!seen.has(e.install && e.install.flatpak)) out.push(e);
+    const pkg = e.install && e.install.deb;
+    if (!seen.has(pkg)) out.push(e);
   }
   return out;
 }
@@ -130,6 +131,7 @@ function toast(text) {
 
 function methodsOf(app) {
   const list = [];
+  if (app.install.deb) list.push('deb');
   if (app.install.flatpak) list.push('Flatpak');
   if (app.install.apt) list.push('apt');
   if (app.install.snap) list.push('Snap');
@@ -139,6 +141,7 @@ function methodsOf(app) {
 
 function isInstalled(app) {
   const i = app.install || {};
+  if (i.deb && state.installed.deb.includes(i.deb)) return true;
   if (i.flatpak && state.installed.flatpak.includes(i.flatpak)) return true;
   if (i.apt && state.installed.deb.includes(i.apt)) return true;
   if (i.appimage) {
@@ -150,6 +153,10 @@ function isInstalled(app) {
 
 function commandOf(app) {
   const i = app.install || {};
+  if (i.deb && i.url) {
+    const safe = String(i.deb || app.name).replace(/[^\w.\-]+/g, '_');
+    return `wget -O /tmp/${safe}.deb "${i.url}" && sudo apt install /tmp/${safe}.deb`;
+  }
   if (i.flatpak) return `flatpak install flathub ${i.flatpak}`;
   if (i.apt) return `sudo apt install ${i.apt}`;
   if (i.snap) return `sudo snap install ${i.snap}`;
@@ -252,7 +259,6 @@ function renderCats() {
   entries.push({ id: 'bundled', name: '自带应用下载', glyph: '' });
   entries.push({ id: 'myapps', name: '我的应用', glyph: '' });
   for (const c of state.categories) entries.push(c);
-  entries.push({ id: 'flathub', name: 'Flathub 全库', glyph: '⬡' });
   entries.push({ id: 'fav', name: '我的收藏', glyph: '★' });
 
   for (const c of entries) {
@@ -300,12 +306,11 @@ function visibleApps() {
 
   if (state.cat === 'myapps') list = list.filter((a) => isInstalled(a));
   else if (state.cat === 'fav') list = list.filter((a) => state.favs.has(a.id));
-  else if (state.cat === 'flathub') list = list.filter((a) => a.source === 'flathub');
   else if (state.cat !== 'all') list = list.filter((a) => (a.cats || []).includes(state.cat));
 
   if (q) {
     list = list.filter((a) => {
-      const hay = [a.name, a.cn, a.desc, a.id, a.install.flatpak, a.install.apt, (a.tags || []).join(' ')]
+      const hay = [a.name, a.cn, a.desc, a.id, a.install.deb, a.install.apt, (a.tags || []).join(' ')]
         .filter(Boolean)
         .join(' ')
         .toLowerCase();
@@ -317,9 +322,6 @@ function visibleApps() {
     const ai = isInstalled(a) ? 1 : 0;
     const bi = isInstalled(b) ? 1 : 0;
     if (ai !== bi) return bi - ai;
-    const af = a.source === 'flathub' ? 1 : 0;
-    const bf = b.source === 'flathub' ? 1 : 0;
-    if (af !== bf) return af - bf;
     return a.name.localeCompare(b.name, 'zh-Hans-CN');
   });
 
@@ -331,7 +333,7 @@ function renderGrid() {
   grid.textContent = '';
 
   const list = visibleApps();
-  const FIXED_CAT = { all: '全部应用', fav: '我的收藏', flathub: 'Flathub 全库', bundled: '自带应用下载', myapps: '我的应用' };
+  const FIXED_CAT = { all: '全部应用', fav: '我的收藏', bundled: '自带应用下载', myapps: '我的应用' };
   const catName = FIXED_CAT[state.cat] || (state.categories.find((c) => c.id === state.cat) || {}).name || '全部应用';
 
   $('#head-title').textContent = catName;
@@ -665,7 +667,7 @@ function openDrawer(app) {
   const rows = [
     ['分类', (app.cats || []).map((c) => (state.categories.find((x) => x.id === c) || {}).name || c).join(' / ')],
     ['安装方式', methodsOf(app).join(' · ') || '官网下载'],
-    ['软件包', app.install.flatpak || app.install.apt || app.install.snap || '—'],
+    ['软件包', app.install.deb || app.install.apt || app.install.flatpak || app.install.snap || '—'],
     ['许可证', app.license || '—'],
     ['官网', (app.homepage || '').replace(/^https?:\/\//, '')]
   ];
@@ -790,17 +792,17 @@ function renderEnvBar() {
     return;
   }
 
-  if (!state.tools || !state.tools.flatpak) {
+  if (!state.tools || !state.tools.apt) {
     bar.classList.remove('ok');
-    bar.textContent = '未检测到 flatpak。建议先执行 sudo apt install flatpak 再回来装应用，否则只能走 apt。';
+    bar.textContent = '未检测到 apt。建议先确认系统是 Debian 系，否则 deb 装不上。';
     return;
   }
 
   bar.classList.add('ok');
-  const parts = [`已装 ${state.installed.flatpak.length} 个 Flatpak 应用`];
+  const parts = [`已装 ${state.installed.deb.length} 个 deb 应用`];
   if (state.tools.apt) parts.push('apt 可用');
   if (state.tools.pkexec) parts.push('提权正常');
-  else parts.push('缺少 pkexec，apt 安装可能失败');
+  else parts.push('缺少 pkexec，安装可能失败');
   bar.textContent = parts.join(' · ');
 }
 
@@ -1057,7 +1059,7 @@ async function runSync() {
   const res = await window.api.catalogSync({});
 
   state.syncRunning = false;
-  btn.textContent = '同步 Flathub 目录';
+  btn.textContent = '刷新索引';
   $('#sync-fill').style.width = '0%';
 
   if (res && res.ok) {
@@ -1315,6 +1317,13 @@ if (__autoTr) __autoTr.addEventListener('change', (e) => {
   document.addEventListener('click', hideContextMenu);
   document.addEventListener('scroll', hideContextMenu, true);
   window.addEventListener('resize', hideContextMenu);
+
+  // 主进程启动时拉完索引会广播一次，这里静默刷新列表
+  window.api.onCatalogRefreshed((p) => {
+    loadCatalog().then(() => {
+      if (p && p.total) toast(`索引已就绪，共 ${p.total} 个应用`);
+    }).catch(() => {});
+  });
 
   await loadCatalog();
 }

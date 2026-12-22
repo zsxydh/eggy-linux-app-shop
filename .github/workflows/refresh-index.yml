@@ -1,0 +1,43 @@
+name: refresh-index
+
+on:
+  schedule:
+    # 每 6 小时刷新一次星火索引
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: 抓取星火全库
+        run: node index/fetch.js --out index/apps.json
+
+      - name: 校验产物
+        run: |
+          node -e "
+          const j=require('./index/apps.json');
+          if(!j.apps||j.apps.length<500) { console.error('条目过少：', j.apps&&j.apps.length); process.exit(1); }
+          console.log('索引条目', j.apps.length);
+          "
+
+      - name: 提交变化
+        run: |
+          git config user.name "eggy-index-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add index/apps.json
+          if git diff --staged --quiet; then
+            echo "索引无变化"
+          else
+            git commit -m "chore(index): 刷新星火索引 $(date -u '+%Y-%m-%d %H:%M')"
+            git push
+          fi

@@ -1,15 +1,45 @@
 {
-  "version": 1,
-  "updated": "2026-12-20",
   "categories": [
-    { "id": "essentials", "name": "装机必备", "glyph": "★" },
-    { "id": "dev", "name": "开发", "glyph": "</>" },
-    { "id": "design", "name": "设计", "glyph": "◐" },
-    { "id": "media", "name": "影音", "glyph": "▶" },
-    { "id": "office", "name": "办公", "glyph": "≡" },
-    { "id": "network", "name": "网络", "glyph": "⇄" },
-    { "id": "system", "name": "系统", "glyph": "⚙" },
-    { "id": "game", "name": "游戏", "glyph": "◆" }
+    {
+      "id": "essential",
+      "name": "装机必备",
+      "glyph": "★"
+    },
+    {
+      "id": "dev",
+      "name": "开发",
+      "glyph": "</>"
+    },
+    {
+      "id": "design",
+      "name": "设计",
+      "glyph": "◐"
+    },
+    {
+      "id": "media",
+      "name": "影音",
+      "glyph": "▶"
+    },
+    {
+      "id": "office",
+      "name": "办公",
+      "glyph": "≡"
+    },
+    {
+      "id": "network",
+      "name": "网络",
+      "glyph": "⇄"
+    },
+    {
+      "id": "system",
+      "name": "系统",
+      "glyph": "⚙"
+    },
+    {
+      "id": "game",
+      "name": "游戏",
+      "glyph": "◆"
+    }
   ],
   "apps": [
     {
@@ -18,9 +48,19 @@
       "cn": "火狐浏览器",
       "desc": "开源浏览器，隐私保护强，扩展生态完整",
       "long": "Mozilla 出品，唯一由非营利组织主导的主流浏览器。容器标签页可隔离不同站点的登录状态，配合 uBlock Origin 使用体验最佳。",
-      "cats": ["essentials", "network"],
-      "tags": ["浏览器", "开源", "隐私"],
-      "install": { "flatpak": "org.mozilla.firefox", "apt": "firefox-esr" },
+      "cats": [
+        "essential",
+        "network"
+      ],
+      "tags": [
+        "浏览器",
+        "开源",
+        "隐私"
+      ],
+      "install": {
+        "deb": "firefox-spark",
+        "url": "https://d.spark-app.store/store/network/firefox-spark/firefox-spark_162.0.2_amd64.deb"
+      },
       "homepage": "https://www.mozilla.org/firefox/",
       "license": "MPL-2.0"
     },
@@ -30,9 +70,18 @@
       "cn": "谷歌浏览器内核版",
       "desc": "Chrome 的上游开源版本，无需登录即可用全部内核特性",
       "long": "去掉了谷歌账号体系与遥测的 Chrome。想要国内可直连的同步功能，可以再单独配一个第三方账号服务。",
-      "cats": ["essentials", "network"],
-      "tags": ["浏览器", "开源"],
-      "install": { "flatpak": "org.chromium.Chromium" },
+      "cats": [
+        "essential",
+        "network"
+      ],
+      "tags": [
+        "浏览器",
+        "开源"
+      ],
+      "install": {
+        "deb": "chromium",
+        "url": "https://d.spark-app.store/store/network/chromium/chromium_150.0.7871.124-1_amd64.deb"
+      },
       "homepage": "https://www.chromium.org/",
       "license": "BSD-3-Clause"
     },
@@ -42,9 +91,19 @@
       "cn": "办公套件",
       "desc": "最成熟的 Linux 办公套件，兼容 docx / xlsx / pptx",
       "long": "文档、表格、演示、绘图、数据库五件套齐全。打开微软格式时偶有排版偏移，重要文件导出前建议另存为 PDF 核对。",
-      "cats": ["essentials", "office"],
-      "tags": ["办公", "开源", "文档"],
-      "install": { "flatpak": "org.libreoffice.LibreOffice", "apt": "libreoffice" },
+      "cats": [
+        "essential",
+        "office"
+      ],
+      "tags": [
+        "办公",
+        "开源",
+        "文档"
+      ],
+      "install": {
+        "deb": "org.libreoffice.libreoffice",
+        "url": "https://d.spark-app.store/store/office/org.libreoffice.libreoffice/org.libreoffice.libreoffice_24.8.3.2-szbt6_amd64.deb"
+      },
       "homepage": "https://www.libreoffice.org/",
       "license": "MPL-2.0"
     },
@@ -54,9 +113,19 @@
       "cn": "全能播放器",
       "desc": "几乎什么格式都能放，还能当流媒体服务器",
       "long": "解码器自带，不用额外装 codec 包。网络串流、屏幕录制、字幕自动匹配都能做，装了它基本不需要第二个播放器。",
-      "cats": ["essentials", "media"],
-      "tags": ["播放器", "开源", "解码"],
-      "install": { "flatpak": "org.videolan.VLC", "apt": "vlc" },
+      "cats": [
+        "essential",
+        "media"
+      ],
+      "tags": [
+        "播放器",
+        "开源",
+        "解码"
+      ],
+      "install": {
+        "deb": "org.videolan.vlc",
+        "url": "https://d.spark-app.store/store/video/org.videolan.vlc/org.videolan.vlc_3.0.23-0+deb13u1-apm_amd64.deb"
+      },
       "homepage": "https://www.videolan.org/vlc/",
       "license": "GPL-2.0"
     },
@@ -66,9 +135,18 @@
       "cn": "雷鸟邮件",
       "desc": "桌面邮件客户端，支持多账号与日历",
       "long": "Mozilla 维护，IMAP/POP3 都支持，本地邮件全文检索速度快。企业邮箱配 Exchange 需要装扩展。",
-      "cats": ["essentials", "office"],
-      "tags": ["邮件", "开源"],
-      "install": { "flatpak": "org.mozilla.Thunderbird", "apt": "thunderbird" },
+      "cats": [
+        "essential",
+        "office"
+      ],
+      "tags": [
+        "邮件",
+        "开源"
+      ],
+      "install": {
+        "deb": "thunderbird.spark",
+        "url": "https://d.spark-app.store/store/chat/thunderbird.spark/thunderbird.spark_162.0_amd64.deb"
+      },
       "homepage": "https://www.thunderbird.net/",
       "license": "MPL-2.0"
     },
@@ -78,9 +156,19 @@
       "cn": "密码管理器",
       "desc": "本地加密密码库，不依赖任何云服务",
       "long": "数据库就是一个加密文件，放自己网盘同步即可。支持 TOTP 二次验证码、浏览器插件自动填充、硬件密钥解锁。",
-      "cats": ["essentials", "system"],
-      "tags": ["密码", "安全", "开源"],
-      "install": { "flatpak": "org.keepassxc.KeePassXC", "apt": "keepassxc" },
+      "cats": [
+        "essential",
+        "system"
+      ],
+      "tags": [
+        "密码",
+        "安全",
+        "开源"
+      ],
+      "install": {
+        "deb": "keepassxc",
+        "url": "https://d.spark-app.store/store/tools/keepassxc/keepassxc_2.8.0_amd64.deb"
+      },
       "homepage": "https://keepassxc.org/",
       "license": "GPL-2.0"
     },
@@ -90,9 +178,19 @@
       "cn": "截图工具",
       "desc": "截图后直接标注、打码、加箭头，比系统自带好用",
       "long": "选区、模糊、序号标注、上传图床一步到位。Wayland 下需要桌面环境授权截屏权限。",
-      "cats": ["essentials", "system"],
-      "tags": ["截图", "效率", "开源"],
-      "install": { "flatpak": "org.flameshot.Flameshot", "apt": "flameshot" },
+      "cats": [
+        "essential",
+        "system"
+      ],
+      "tags": [
+        "截图",
+        "效率",
+        "开源"
+      ],
+      "install": {
+        "deb": "flameshot",
+        "url": "https://d.spark-app.store/store/image_graphics/flameshot/flameshot_13.3.0-1_amd64.deb"
+      },
       "homepage": "https://flameshot.org/",
       "license": "GPL-3.0"
     },
@@ -102,9 +200,19 @@
       "cn": "代码编辑器",
       "desc": "扩展生态最强，几乎所有语言都有现成插件",
       "long": "微软官方构建，注意它的许可证允许个人与商业使用，但二进制并非自由软件。想要完全开源版本请装 VSCodium。",
-      "cats": ["dev", "essentials"],
-      "tags": ["编辑器", "IDE", "热门"],
-      "install": { "flatpak": "com.visualstudio.code" },
+      "cats": [
+        "dev",
+        "essential"
+      ],
+      "tags": [
+        "编辑器",
+        "IDE",
+        "热门"
+      ],
+      "install": {
+        "deb": "code",
+        "url": "https://d.spark-app.store/store/development/code/code_1.151.1-1797643246_amd64.deb"
+      },
       "homepage": "https://code.visualstudio.com/",
       "license": "MIT（二进制含微软条款）"
     },
@@ -114,9 +222,17 @@
       "cn": "开源版 VS Code",
       "desc": "去掉微软遥测与品牌条款的 VS Code 重编译版",
       "long": "代码完全一致，插件市场默认指向 Open VSX 而非微软市场，因此部分微软自家插件（如 C# 官方扩展）装不上。",
-      "cats": ["dev"],
-      "tags": ["编辑器", "开源"],
-      "install": { "flatpak": "com.vscodium.codium" },
+      "cats": [
+        "dev"
+      ],
+      "tags": [
+        "编辑器",
+        "开源"
+      ],
+      "install": {
+        "deb": "codium",
+        "url": "https://d.spark-app.store/store/development/codium/codium_1.143.17232_amd64.deb"
+      },
       "homepage": "https://vscodium.com/",
       "license": "MIT"
     },
@@ -126,35 +242,20 @@
       "cn": "高性能编辑器",
       "desc": "Rust 写的编辑器，启动和输入延迟极低",
       "long": "GPU 渲染，多人协作编辑是原生功能。生态比 VS Code 小，适合追求手感的日常编码。",
-      "cats": ["dev"],
-      "tags": ["编辑器", "Rust", "轻量"],
-      "install": { "flatpak": "dev.zed.Zed" },
+      "cats": [
+        "dev"
+      ],
+      "tags": [
+        "编辑器",
+        "Rust",
+        "轻量"
+      ],
+      "install": {
+        "deb": "zed",
+        "url": "https://d.spark-app.store/store/development/zed/zed_1.33.0-1~griffo_amd64.deb"
+      },
       "homepage": "https://zed.dev/",
       "license": "GPL-3.0"
-    },
-    {
-      "id": "idea-ce",
-      "name": "IntelliJ IDEA CE",
-      "cn": "Java IDE 社区版",
-      "desc": "Java / Kotlin 开发首选，社区版免费",
-      "long": "代码索引和重构能力远超普通编辑器。社区版不含 Spring、数据库等企业功能，做后端框架开发建议用 Ultimate 或换 VS Code。",
-      "cats": ["dev"],
-      "tags": ["Java", "IDE"],
-      "install": { "flatpak": "com.jetbrains.IntelliJ-IDEA-Community" },
-      "homepage": "https://www.jetbrains.com/idea/",
-      "license": "Apache-2.0"
-    },
-    {
-      "id": "android-studio",
-      "name": "Android Studio",
-      "cn": "安卓开发环境",
-      "desc": "官方安卓 IDE，含模拟器与性能分析器",
-      "long": "吃内存，建议 16 GB 以上。首次启动要下载 SDK，国内建议配镜像源。",
-      "cats": ["dev"],
-      "tags": ["Android", "IDE", "重型"],
-      "install": { "flatpak": "com.google.AndroidStudio" },
-      "homepage": "https://developer.android.com/studio",
-      "license": "Apache-2.0"
     },
     {
       "id": "dbeaver",
@@ -162,9 +263,17 @@
       "cn": "数据库客户端",
       "desc": "一个客户端连 MySQL、PostgreSQL、SQLite 等几十种库",
       "long": "社区版免费，JDBC 驱动自动下载。写复杂 SQL、看表结构、导出数据都比命令行顺手。",
-      "cats": ["dev"],
-      "tags": ["数据库", "SQL"],
-      "install": { "flatpak": "io.dbeaver.DBeaverCommunity" },
+      "cats": [
+        "dev"
+      ],
+      "tags": [
+        "数据库",
+        "SQL"
+      ],
+      "install": {
+        "deb": "dbeaver-ce",
+        "url": "https://d.spark-app.store/store/development/dbeaver-ce/dbeaver-ce_26.3.1_amd64.deb"
+      },
       "homepage": "https://dbeaver.io/",
       "license": "Apache-2.0"
     },
@@ -174,23 +283,20 @@
       "cn": "接口调试",
       "desc": "调 HTTP / gRPC 接口，管理测试集合",
       "long": "团队协作和环境变量是它的强项。纯本地轻量需求可以用 Bruno 或 curl 替代，避免账号强制登录。",
-      "cats": ["dev", "network"],
-      "tags": ["API", "调试"],
-      "install": { "flatpak": "com.getpostman.Postman" },
+      "cats": [
+        "dev",
+        "network"
+      ],
+      "tags": [
+        "API",
+        "调试"
+      ],
+      "install": {
+        "deb": "com.deekian.postman",
+        "url": "https://d.spark-app.store/store/development/com.deekian.postman/com.deekian.postman_9.11.0~spark1_amd64.deb"
+      },
       "homepage": "https://www.postman.com/",
       "license": "专有（免费版）"
-    },
-    {
-      "id": "wezterm",
-      "name": "WezTerm",
-      "cn": "终端模拟器",
-      "desc": "GPU 加速、配置用 Lua、跨平台一致",
-      "long": "分屏、标签页、连字字体都原生支持，配置文件就是一段 Lua 脚本，可编程性最强。",
-      "cats": ["dev", "system"],
-      "tags": ["终端", "GPU"],
-      "install": { "flatpak": "org.wezfurlong.wezterm" },
-      "homepage": "https://wezterm.org/",
-      "license": "MIT"
     },
     {
       "id": "godot",
@@ -198,23 +304,21 @@
       "cn": "游戏引擎",
       "desc": "开源 2D/3D 引擎，无需授权费",
       "long": "场景树结构直观，GDScript 上手快。导出 Linux / Windows / 安卓 / Web 都是一键。",
-      "cats": ["dev", "game"],
-      "tags": ["游戏开发", "引擎", "开源"],
-      "install": { "flatpak": "org.godotengine.Godot" },
+      "cats": [
+        "dev",
+        "game"
+      ],
+      "tags": [
+        "游戏开发",
+        "引擎",
+        "开源"
+      ],
+      "install": {
+        "deb": "godot",
+        "url": "https://d.spark-app.store/store/development/godot/godot_4.4.1_amd64.deb"
+      },
       "homepage": "https://godotengine.org/",
       "license": "MIT"
-    },
-    {
-      "id": "kicad",
-      "name": "KiCad",
-      "cn": "电路设计",
-      "desc": "原理图 + PCB 全套 EDA 工具",
-      "long": "免费且功能完整，国内外打样厂都认它的输出格式。学习曲线比商业软件陡，但文档齐全。",
-      "cats": ["dev"],
-      "tags": ["EDA", "硬件", "开源"],
-      "install": { "flatpak": "org.kicad.KiCad" },
-      "homepage": "https://www.kicad.org/",
-      "license": "GPL-3.0"
     },
     {
       "id": "arduino-ide",
@@ -222,9 +326,17 @@
       "cn": "单片机开发",
       "desc": "Arduino / ESP32 上手最快的开发环境",
       "long": "新版基于 VS Code 内核，支持板卡管理器。做 STC、ESP 系列也能通过第三方核心扩展。",
-      "cats": ["dev"],
-      "tags": ["单片机", "嵌入式"],
-      "install": { "flatpak": "cc.arduino.arduinoide" },
+      "cats": [
+        "dev"
+      ],
+      "tags": [
+        "单片机",
+        "嵌入式"
+      ],
+      "install": {
+        "deb": "cc.arduino.spark",
+        "url": "https://d.spark-app.store/store/development/cc.arduino.spark/cc.arduino.spark_2.1.2spark10_amd64.deb"
+      },
       "homepage": "https://www.arduino.cc/en/software",
       "license": "AGPL-3.0"
     },
@@ -234,9 +346,18 @@
       "cn": "图像处理",
       "desc": "Photoshop 的开源替代，图层、蒙版、路径齐全",
       "long": "界面和 PS 差异较大，习惯后效率不差。批量处理可用 Script-Fu 或 Python 脚本自动化。",
-      "cats": ["design"],
-      "tags": ["修图", "位图", "开源"],
-      "install": { "flatpak": "org.gimp.GIMP", "apt": "gimp" },
+      "cats": [
+        "design"
+      ],
+      "tags": [
+        "修图",
+        "位图",
+        "开源"
+      ],
+      "install": {
+        "deb": "gimp-spark",
+        "url": "https://d.spark-app.store/store/image_graphics/gimp-spark/gimp-spark_3.2.4_amd64.deb"
+      },
       "homepage": "https://www.gimp.org/",
       "license": "GPL-3.0"
     },
@@ -246,46 +367,19 @@
       "cn": "矢量绘图",
       "desc": "SVG 原生编辑，做图标和排版最顺手",
       "long": "Illustrator 的开源替代。节点编辑、路径布尔运算比 AI 更直观，导出 PDF 做印刷前记得嵌入字体。",
-      "cats": ["design"],
-      "tags": ["矢量", "SVG", "开源"],
-      "install": { "flatpak": "org.inkscape.Inkscape", "apt": "inkscape" },
+      "cats": [
+        "design"
+      ],
+      "tags": [
+        "矢量",
+        "SVG",
+        "开源"
+      ],
+      "install": {
+        "deb": "org.inkscape.spark",
+        "url": "https://d.spark-app.store/store/image_graphics/org.inkscape.spark/org.inkscape.spark_1.4_amd64.deb"
+      },
       "homepage": "https://inkscape.org/",
-      "license": "GPL-3.0"
-    },
-    {
-      "id": "krita",
-      "name": "Krita",
-      "cn": "数字绘画",
-      "desc": "为插画和漫画设计的绘画软件，笔刷引擎强",
-      "long": "压感笔支持好，动画帧功能够用。比起 PS 更偏向手绘，界面可高度自定义。",
-      "cats": ["design"],
-      "tags": ["绘画", "插画", "开源"],
-      "install": { "flatpak": "org.kde.krita" },
-      "homepage": "https://krita.org/",
-      "license": "GPL-3.0"
-    },
-    {
-      "id": "blender",
-      "name": "Blender",
-      "cn": "三维创作",
-      "desc": "建模、动画、渲染、剪辑一体化",
-      "long": "Cycles 渲染器出图质量高，Eevee 实时预览快。Python API 让批量任务和插件开发都很方便。",
-      "cats": ["design", "media"],
-      "tags": ["3D", "渲染", "开源"],
-      "install": { "flatpak": "org.blender.Blender" },
-      "homepage": "https://www.blender.org/",
-      "license": "GPL-3.0"
-    },
-    {
-      "id": "darktable",
-      "name": "darktable",
-      "cn": "照片后期",
-      "desc": "RAW 冲洗与非破坏性修图，Lightroom 的替代",
-      "long": "所有调整都以参数形式记录，随时可回退。学习成本主要在模块选择上，先用胶片模拟和色调曲线就够。",
-      "cats": ["design"],
-      "tags": ["摄影", "RAW", "开源"],
-      "install": { "flatpak": "org.darktable.Darktable" },
-      "homepage": "https://www.darktable.org/",
       "license": "GPL-3.0"
     },
     {
@@ -294,22 +388,19 @@
       "cn": "极简播放器",
       "desc": "极轻量高性能，配置可玩性极高",
       "long": "命令行驱动，默认界面几乎没有按钮。配上脚本能实现自动跳片头、在线字幕、画质增强。",
-      "cats": ["media"],
-      "tags": ["播放器", "轻量", "开源"],
-      "install": { "flatpak": "io.mpv.Mpv", "apt": "mpv" },
+      "cats": [
+        "media"
+      ],
+      "tags": [
+        "播放器",
+        "轻量",
+        "开源"
+      ],
+      "install": {
+        "deb": "mpv",
+        "url": "https://d.spark-app.store/store/video/mpv/mpv_0.32.0-2_amd64.deb"
+      },
       "homepage": "https://mpv.io/",
-      "license": "GPL-2.0"
-    },
-    {
-      "id": "obs",
-      "name": "OBS Studio",
-      "cn": "录屏直播",
-      "desc": "录屏、直播、虚拟摄像头三合一",
-      "long": "场景与来源分离，切换画面不卡。Wayland 下录制需要 pipewire 支持，新版已默认可用。",
-      "cats": ["media"],
-      "tags": ["录屏", "直播", "开源"],
-      "install": { "flatpak": "com.obsproject.Studio" },
-      "homepage": "https://obsproject.com/",
       "license": "GPL-2.0"
     },
     {
@@ -318,9 +409,18 @@
       "cn": "音频编辑",
       "desc": "录音、降噪、剪辑，播客制作够用",
       "long": "波形编辑直观，降噪和响度标准化是常用功能。多轨混音不如 Ardour 专业，但上手快得多。",
-      "cats": ["media"],
-      "tags": ["音频", "录音", "开源"],
-      "install": { "flatpak": "org.audacityteam.Audacity" },
+      "cats": [
+        "media"
+      ],
+      "tags": [
+        "音频",
+        "录音",
+        "开源"
+      ],
+      "install": {
+        "deb": "audacity",
+        "url": "https://d.spark-app.store/store/music/audacity/audacity_3.7.0spark4_amd64.deb"
+      },
       "homepage": "https://www.audacityteam.org/",
       "license": "GPL-2.0"
     },
@@ -330,9 +430,18 @@
       "cn": "视频剪辑",
       "desc": "多轨非线性剪辑，功能接近专业软件",
       "long": "支持代理剪辑，老机器剪 4K 也不至于卡死。字幕、转场、调色齐全，导出预设覆盖主流平台。",
-      "cats": ["media"],
-      "tags": ["剪辑", "视频", "开源"],
-      "install": { "flatpak": "org.kde.kdenlive" },
+      "cats": [
+        "media"
+      ],
+      "tags": [
+        "剪辑",
+        "视频",
+        "开源"
+      ],
+      "install": {
+        "deb": "org.kdenlive.spark",
+        "url": "https://d.spark-app.store/store/video/org.kdenlive.spark/org.kdenlive.spark_25.12.1_amd64.deb"
+      },
       "homepage": "https://kdenlive.org/",
       "license": "GPL-2.0"
     },
@@ -342,9 +451,18 @@
       "cn": "视频转码",
       "desc": "批量压缩转码，预设覆盖手机到 4K",
       "long": "基于 FFmpeg 的图形前端，队列批处理很省心。压片时优先用 H.265 或 AV1 省体积。",
-      "cats": ["media"],
-      "tags": ["转码", "压缩", "开源"],
-      "install": { "flatpak": "fr.handbrake.ghb" },
+      "cats": [
+        "media"
+      ],
+      "tags": [
+        "转码",
+        "压缩",
+        "开源"
+      ],
+      "install": {
+        "deb": "fr.handbrake.ghb",
+        "url": "https://d.spark-app.store/store/video/fr.handbrake.ghb/fr.handbrake.ghb_1.9.2+ds1-1-apm_amd64.deb"
+      },
       "homepage": "https://handbrake.fr/",
       "license": "GPL-2.0"
     },
@@ -354,9 +472,17 @@
       "cn": "音乐流媒体",
       "desc": "官方 Linux 客户端，推荐算法业界最强",
       "long": "免费账号也能用，含广告。国内网络环境下需要自备代理才能登录。",
-      "cats": ["media"],
-      "tags": ["音乐", "流媒体"],
-      "install": { "flatpak": "com.spotify.Client" },
+      "cats": [
+        "media"
+      ],
+      "tags": [
+        "音乐",
+        "流媒体"
+      ],
+      "install": {
+        "deb": "spotify-client",
+        "url": "https://d.spark-app.store/store/music/spotify-client/spotify-client_1.2.63.394.g126b0d89_amd64.deb"
+      },
       "homepage": "https://www.spotify.com/",
       "license": "专有"
     },
@@ -366,9 +492,17 @@
       "cn": "网易云音乐",
       "desc": "国内曲库最全的桌面客户端之一",
       "long": "官方 Linux 版长期停在旧版本，部分新版功能缺失。第三方客户端 YesPlayMusic 界面更好看，但需要自己编译。",
-      "cats": ["media"],
-      "tags": ["音乐", "国内"],
-      "install": { "flatpak": "com.netease.CloudMusic" },
+      "cats": [
+        "media"
+      ],
+      "tags": [
+        "音乐",
+        "国内"
+      ],
+      "install": {
+        "deb": "netease-cloud-music",
+        "url": "https://d.spark-app.store/store/music/netease-cloud-music/netease-cloud-music_0.22.3-1_amd64.deb"
+      },
       "homepage": "https://music.163.com/",
       "license": "专有",
       "note": "Flathub 上的包由社区维护，版本可能滞后。"
@@ -379,9 +513,17 @@
       "cn": "办公套件",
       "desc": "界面和 Office 最像，格式兼容度最高",
       "long": "打开 docx 排版几乎不乱，适合需要和 Windows 同事来回改文档的场景。免费桌面版功能已够日常使用。",
-      "cats": ["office"],
-      "tags": ["办公", "兼容性好"],
-      "install": { "flatpak": "org.onlyoffice.desktopeditors" },
+      "cats": [
+        "office"
+      ],
+      "tags": [
+        "办公",
+        "兼容性好"
+      ],
+      "install": {
+        "deb": "onlyoffice-desktopeditors",
+        "url": "https://d.spark-app.store/store/office/onlyoffice-desktopeditors/onlyoffice-desktopeditors_10.0.0-169_amd64.deb"
+      },
       "homepage": "https://www.onlyoffice.com/",
       "license": "AGPL-3.0"
     },
@@ -391,9 +533,17 @@
       "cn": "金山办公",
       "desc": "国内办公习惯最贴合的套件",
       "long": "中文排版、公文格式、模板资源比 LibreOffice 更符合国内需求。Linux 版功能比 Windows 版精简。",
-      "cats": ["office"],
-      "tags": ["办公", "国内"],
-      "install": { "flatpak": "com.wps.Office" },
+      "cats": [
+        "office"
+      ],
+      "tags": [
+        "办公",
+        "国内"
+      ],
+      "install": {
+        "deb": "wps-office",
+        "url": "https://d.spark-app.store/store/office/wps-office/wps-office_12.1.2.30327.AK.preread.sw_amd64.deb"
+      },
       "homepage": "https://www.wps.cn/",
       "license": "专有（免费版）"
     },
@@ -403,9 +553,18 @@
       "cn": "笔记与知识库",
       "desc": "本地 Markdown 笔记，双向链接组织知识",
       "long": "数据就是一堆 md 文件，不怕跑路。插件生态丰富，配合 Git 插件可以做版本管理。",
-      "cats": ["office"],
-      "tags": ["笔记", "Markdown", "本地"],
-      "install": { "flatpak": "md.obsidian.Obsidian" },
+      "cats": [
+        "office"
+      ],
+      "tags": [
+        "笔记",
+        "Markdown",
+        "本地"
+      ],
+      "install": {
+        "deb": "obsidian",
+        "url": "https://d.spark-app.store/store/office/obsidian/obsidian_1.15.1_amd64.deb"
+      },
       "homepage": "https://obsidian.md/",
       "license": "专有（个人免费）"
     },
@@ -415,9 +574,18 @@
       "cn": "开源笔记",
       "desc": "端到端加密同步，全平台开源笔记",
       "long": "可对接 WebDAV、OneDrive、S3 等多种同步后端。Markdown 编辑加附件管理，适合替代印象笔记。",
-      "cats": ["office"],
-      "tags": ["笔记", "开源", "同步"],
-      "install": { "flatpak": "net.cozic.joplin_desktop" },
+      "cats": [
+        "office"
+      ],
+      "tags": [
+        "笔记",
+        "开源",
+        "同步"
+      ],
+      "install": {
+        "deb": "joplin",
+        "url": "https://d.spark-app.store/store/office/joplin/joplin_3.7.27_amd64.deb"
+      },
       "homepage": "https://joplinapp.org/",
       "license": "AGPL-3.0"
     },
@@ -427,9 +595,18 @@
       "cn": "电子书阅读",
       "desc": "EPUB 阅读体验接近实体书，界面干净",
       "long": "支持目录跳转、批注、字体调节和朗读。PDF 支持一般，看扫描版 PDF 还是用 Okular。",
-      "cats": ["office"],
-      "tags": ["阅读", "EPUB", "开源"],
-      "install": { "flatpak": "com.github.johnfactotum.Foliate" },
+      "cats": [
+        "office"
+      ],
+      "tags": [
+        "阅读",
+        "EPUB",
+        "开源"
+      ],
+      "install": {
+        "deb": "foliate",
+        "url": "https://d.spark-app.store/store/reading/foliate/foliate_3.3.0_amd64.deb"
+      },
       "homepage": "https://johnfactotum.github.io/foliate/",
       "license": "GPL-3.0"
     },
@@ -439,9 +616,18 @@
       "cn": "PDF 阅读",
       "desc": "注释、签名、表单填写都支持的 PDF 工具",
       "long": "KDE 出品，扫描件也能加批注。合并拆分等编辑操作做不了，需要另外的 PDF 工具。",
-      "cats": ["office"],
-      "tags": ["PDF", "阅读", "开源"],
-      "install": { "flatpak": "org.kde.okular" },
+      "cats": [
+        "office"
+      ],
+      "tags": [
+        "PDF",
+        "阅读",
+        "开源"
+      ],
+      "install": {
+        "deb": "org.kde.okular",
+        "url": "https://d.spark-app.store/store/reading/org.kde.okular/org.kde.okular_26.11.70-1_amd64.deb"
+      },
       "homepage": "https://okular.kde.org/",
       "license": "GPL-2.0"
     },
@@ -451,36 +637,20 @@
       "cn": "BT 下载",
       "desc": "无广告的 BT 客户端，支持 RSS 与 Web 界面",
       "long": "内置搜索插件可找种子，还能挂 Web UI 远程管理。做种限速策略比其他客户端细致。",
-      "cats": ["network"],
-      "tags": ["下载", "BT", "开源"],
-      "install": { "flatpak": "org.qbittorrent.qBittorrent", "apt": "qbittorrent" },
+      "cats": [
+        "network"
+      ],
+      "tags": [
+        "下载",
+        "BT",
+        "开源"
+      ],
+      "install": {
+        "deb": "org.qbittorrent.qbittorrent",
+        "url": "https://d.spark-app.store/store/network/org.qbittorrent.qbittorrent/org.qbittorrent.qbittorrent_5.2.3_amd64.deb"
+      },
       "homepage": "https://www.qbittorrent.org/",
       "license": "GPL-2.0"
-    },
-    {
-      "id": "transmission",
-      "name": "Transmission",
-      "cn": "轻量 BT",
-      "desc": "极简 BT 客户端，资源占用低",
-      "long": "界面只有最基本功能，适合长期挂机做种。守护进程模式可以配合网页端使用。",
-      "cats": ["network"],
-      "tags": ["下载", "BT", "轻量"],
-      "install": { "flatpak": "com.transmissionbt.Transmission", "apt": "transmission-gtk" },
-      "homepage": "https://transmissionbt.com/",
-      "license": "GPL-3.0"
-    },
-    {
-      "id": "clash-verge",
-      "name": "Clash Verge Rev",
-      "cn": "代理客户端",
-      "desc": "图形化 Clash 内核，规则分流可视化编辑",
-      "long": "支持订阅导入、TUN 模式、节点测速。规则和配置都能直接在界面里改，不用手写 YAML。",
-      "cats": ["network"],
-      "tags": ["代理", "网络"],
-      "install": {},
-      "homepage": "https://github.com/clash-verge-rev/clash-verge-rev",
-      "license": "GPL-3.0",
-      "note": "未上架 Flathub，只提供 deb / rpm / AppImage，请到 GitHub Releases 下载最新版。首次运行需在设置里开启服务模式以启用 TUN。"
     },
     {
       "id": "remmina",
@@ -488,9 +658,19 @@
       "cn": "远程桌面",
       "desc": "RDP / VNC / SSH 一站式远程连接",
       "long": "管理多台服务器和 Windows 机器很顺手，支持标签页和分组。剪贴板与文件传输都能双向同步。",
-      "cats": ["network", "system"],
-      "tags": ["远程", "RDP", "开源"],
-      "install": { "flatpak": "org.remmina.Remmina", "apt": "remmina" },
+      "cats": [
+        "network",
+        "system"
+      ],
+      "tags": [
+        "远程",
+        "RDP",
+        "开源"
+      ],
+      "install": {
+        "deb": "store.spark-app.appwrapper.remmina",
+        "url": "https://d.spark-app.store/store/tools/store.spark-app.appwrapper.remmina/store.spark-app.appwrapper.remmina_1.4.34_plus_dfsg-1_all.deb"
+      },
       "homepage": "https://remmina.org/",
       "license": "GPL-2.0"
     },
@@ -500,9 +680,17 @@
       "cn": "FTP 客户端",
       "desc": "老牌 FTP/SFTP 客户端，站点管理器好用",
       "long": "拖拽上传、断点续传、目录对比都支持。旧版安装包含捆绑软件，Linux 版一般没有这个问题。",
-      "cats": ["network"],
-      "tags": ["FTP", "传输"],
-      "install": { "flatpak": "org.filezillaproject.Filezilla", "apt": "filezilla" },
+      "cats": [
+        "network"
+      ],
+      "tags": [
+        "FTP",
+        "传输"
+      ],
+      "install": {
+        "deb": "filezilla-spark",
+        "url": "https://d.spark-app.store/store/network/filezilla-spark/filezilla-spark_3.69.3_amd64.deb"
+      },
       "homepage": "https://filezilla-project.org/",
       "license": "GPL-2.0"
     },
@@ -512,9 +700,18 @@
       "cn": "远程协助",
       "desc": "开源 TeamViewer 替代，可自建中转服务器",
       "long": "默认走公共服务器，速度一般。自建 hbbs/hbbr 之后内网穿透和延迟都能自己掌控。",
-      "cats": ["network"],
-      "tags": ["远程", "开源", "自建"],
-      "install": { "flatpak": "com.rustdesk.RustDesk" },
+      "cats": [
+        "network"
+      ],
+      "tags": [
+        "远程",
+        "开源",
+        "自建"
+      ],
+      "install": {
+        "deb": "rustdesk",
+        "url": "https://d.spark-app.store/store/tools/rustdesk/rustdesk_1.5.5_amd64.deb"
+      },
       "homepage": "https://rustdesk.com/",
       "license": "AGPL-3.0"
     },
@@ -524,9 +721,19 @@
       "cn": "局域网传文件",
       "desc": "手机电脑互传，同网段直接点对点",
       "long": "不需要账号和云中转，速度快且隐私好。安卓、iOS、Windows、macOS 都有客户端。",
-      "cats": ["network", "system"],
-      "tags": ["传输", "局域网", "开源"],
-      "install": { "flatpak": "org.localsend.localsend_app" },
+      "cats": [
+        "network",
+        "system"
+      ],
+      "tags": [
+        "传输",
+        "局域网",
+        "开源"
+      ],
+      "install": {
+        "deb": "localsend",
+        "url": "https://d.spark-app.store/store/network/localsend/localsend_1.19.1+66_amd64.deb"
+      },
       "homepage": "https://localsend.org/",
       "license": "MIT"
     },
@@ -536,9 +743,17 @@
       "cn": "电报",
       "desc": "官方桌面客户端，多端同步及时",
       "long": "大文件传输和频道功能突出。国内需自备网络环境才能登录。",
-      "cats": ["network"],
-      "tags": ["通讯", "即时消息"],
-      "install": { "flatpak": "org.telegram.desktop" },
+      "cats": [
+        "network"
+      ],
+      "tags": [
+        "通讯",
+        "即时消息"
+      ],
+      "install": {
+        "deb": "com.telegram.spark",
+        "url": "https://d.spark-app.store/store/chat/com.telegram.spark/com.telegram.spark_7.5.3_amd64.deb"
+      },
       "homepage": "https://telegram.org/",
       "license": "GPL-3.0"
     },
@@ -548,23 +763,19 @@
       "cn": "语音社区",
       "desc": "游戏与开发者社区常用的语音软件",
       "long": "频道结构清晰，语音质量和屏幕共享稳定。国内访问受限。",
-      "cats": ["network"],
-      "tags": ["语音", "社区"],
-      "install": { "flatpak": "com.discordapp.Discord" },
+      "cats": [
+        "network"
+      ],
+      "tags": [
+        "语音",
+        "社区"
+      ],
+      "install": {
+        "deb": "discord",
+        "url": "https://d.spark-app.store/store/chat/discord/discord_1.0.176_amd64.deb"
+      },
       "homepage": "https://discord.com/",
       "license": "专有"
-    },
-    {
-      "id": "signal",
-      "name": "Signal",
-      "cn": "加密通讯",
-      "desc": "端到端加密做得最彻底的消息应用",
-      "long": "开源协议、最小化元数据收集，注册只需要手机号。功能比 Telegram 朴素，胜在隐私。",
-      "cats": ["network"],
-      "tags": ["通讯", "加密", "开源"],
-      "install": { "flatpak": "org.signal.Signal" },
-      "homepage": "https://signal.org/",
-      "license": "GPL-3.0"
     },
     {
       "id": "wechat",
@@ -572,36 +783,20 @@
       "cn": "微信",
       "desc": "官方 Linux 版，聊天与文件传输可用",
       "long": "功能比 Windows 版精简，朋友圈和小程序支持有限。日常沟通和收文件够用。",
-      "cats": ["network"],
-      "tags": ["通讯", "国内"],
-      "install": { "flatpak": "com.tencent.WeChat" },
+      "cats": [
+        "network"
+      ],
+      "tags": [
+        "通讯",
+        "国内"
+      ],
+      "install": {
+        "deb": "wechat",
+        "url": "https://d.spark-app.store/store/chat/wechat/wechat_4.1.13.24_amd64.deb"
+      },
       "homepage": "https://weixin.qq.com/",
       "license": "专有",
       "note": "Linux 版更新滞后，部分新功能缺失。"
-    },
-    {
-      "id": "flatseal",
-      "name": "Flatseal",
-      "cn": "Flatpak 权限管理",
-      "desc": "图形化调整每个 Flatpak 应用的沙箱权限",
-      "long": "哪个应用能访问你的主目录、能不能读摄像头，一目了然。装完 Flatpak 应用建议都用它过一遍。",
-      "cats": ["system"],
-      "tags": ["Flatpak", "权限", "安全"],
-      "install": { "flatpak": "com.github.tchx84.Flatseal" },
-      "homepage": "https://github.com/tchx84/Flatseal",
-      "license": "GPL-3.0"
-    },
-    {
-      "id": "warehouse",
-      "name": "Warehouse",
-      "cn": "Flatpak 管理器",
-      "desc": "查看、清理、降级 Flatpak 应用与运行时",
-      "long": "能列出没人用的运行时并批量卸载，省下好几个 GB。还支持安装本地 flatpakref 和查看应用数据目录。",
-      "cats": ["system"],
-      "tags": ["Flatpak", "清理"],
-      "install": { "flatpak": "io.github.flattool.Warehouse" },
-      "homepage": "https://github.com/flattool/warehouse",
-      "license": "GPL-3.0"
     },
     {
       "id": "mission-center",
@@ -609,23 +804,19 @@
       "cn": "系统监视器",
       "desc": "类似 Windows 任务管理器的现代监控工具",
       "long": "CPU、内存、磁盘、网络、GPU 分区展示，进程可以按占用排序结束。比系统自带监视器好看也更直观。",
-      "cats": ["system"],
-      "tags": ["监控", "性能"],
-      "install": { "flatpak": "io.missioncenter.MissionCenter" },
+      "cats": [
+        "system"
+      ],
+      "tags": [
+        "监控",
+        "性能"
+      ],
+      "install": {
+        "deb": "io.missioncenter.missioncenter",
+        "url": "https://d.spark-app.store/store/tools/io.missioncenter.missioncenter/io.missioncenter.missioncenter_0.6.2_amd64.deb"
+      },
       "homepage": "https://missioncenter.io/",
       "license": "GPL-3.0"
-    },
-    {
-      "id": "baobab",
-      "name": "Baobab",
-      "cn": "磁盘占用分析",
-      "desc": "环形图直观看清哪个目录吃掉了空间",
-      "long": "扫一遍主目录就能定位大文件，比 du 命令直观。扫描大分区时速度一般但结果准。",
-      "cats": ["system"],
-      "tags": ["磁盘", "清理", "开源"],
-      "install": { "flatpak": "org.gnome.baobab", "apt": "baobab" },
-      "homepage": "https://wiki.gnome.org/Apps/DiskUsageAnalyzer",
-      "license": "GPL-2.0"
     },
     {
       "id": "timeshift",
@@ -633,49 +824,21 @@
       "cn": "系统快照",
       "desc": "升级前打个快照，出问题一键回滚",
       "long": "基于 rsync 或 btrfs 做系统还原点。建议装完系统第一件事就是配好它，改配置和装驱动前先快照。",
-      "cats": ["system"],
-      "tags": ["备份", "快照", "必备"],
-      "install": { "apt": "timeshift" },
+      "cats": [
+        "system"
+      ],
+      "tags": [
+        "备份",
+        "快照",
+        "必备"
+      ],
+      "install": {
+        "deb": "timeshift",
+        "url": "https://d.spark-app.store/store/tools/timeshift/timeshift_22.06.1_amd64.deb"
+      },
       "homepage": "https://github.com/linuxmint/timeshift",
       "license": "GPL-3.0",
       "note": "无 Flatpak 版本，需系统级安装；btrfs 快照模式要求根分区为 btrfs。"
-    },
-    {
-      "id": "gparted",
-      "name": "GParted",
-      "cn": "分区管理",
-      "desc": "图形化分区工具，扩容、格式化、改分区表",
-      "long": "操作前务必备份数据。调整分区大小涉及数据移动，中途断电风险很高。",
-      "cats": ["system"],
-      "tags": ["分区", "磁盘"],
-      "install": { "apt": "gparted" },
-      "homepage": "https://gparted.org/",
-      "license": "GPL-2.0",
-      "note": "需要 root 权限，且不能在已挂载的分区上操作。"
-    },
-    {
-      "id": "extension-manager",
-      "name": "Extension Manager",
-      "cn": "GNOME 扩展管理",
-      "desc": "搜索、安装、更新 GNOME Shell 扩展",
-      "long": "比网页版 extensions.gnome.org 好用得多，还能管理扩展的更新和禁用状态。仅在 GNOME 桌面有效。",
-      "cats": ["system"],
-      "tags": ["GNOME", "扩展"],
-      "install": { "flatpak": "com.mattjakeman.ExtensionManager" },
-      "homepage": "https://github.com/mjakeman/extension-manager",
-      "license": "GPL-3.0"
-    },
-    {
-      "id": "btop",
-      "name": "btop",
-      "cn": "终端资源监控",
-      "desc": "终端里的图形化监控，CPU 曲线一目了然",
-      "long": "鼠标可点，支持主题，比 top 好看得多。SSH 连服务器时看负载特别方便。",
-      "cats": ["system", "dev"],
-      "tags": ["终端", "监控", "轻量"],
-      "install": { "apt": "btop" },
-      "homepage": "https://github.com/aristocratos/btop",
-      "license": "Apache-2.0"
     },
     {
       "id": "steam",
@@ -683,9 +846,18 @@
       "cn": "游戏平台",
       "desc": "Proton 让大量 Windows 游戏在 Linux 上跑起来",
       "long": "开启 Steam Play 后，多数 3A 游戏可直接运行。查兼容性先看 ProtonDB 上的玩家报告。",
-      "cats": ["game"],
-      "tags": ["游戏", "Proton", "热门"],
-      "install": { "flatpak": "com.valvesoftware.Steam" },
+      "cats": [
+        "game"
+      ],
+      "tags": [
+        "游戏",
+        "Proton",
+        "热门"
+      ],
+      "install": {
+        "deb": "steam-launcher",
+        "url": "https://d.spark-app.store/store/games/steam-launcher/steam-launcher_1:1.0.0.87_amd64.deb"
+      },
       "homepage": "https://store.steampowered.com/",
       "license": "专有"
     },
@@ -695,46 +867,19 @@
       "cn": "游戏管理器",
       "desc": "统一管理 Wine、模拟器、原生游戏",
       "long": "内置大量安装脚本，装老游戏和私服客户端很省事。配合 Proton 或 Wine-GE 能覆盖大部分场景。",
-      "cats": ["game"],
-      "tags": ["游戏", "Wine", "开源"],
-      "install": { "flatpak": "net.lutris.Lutris" },
+      "cats": [
+        "game"
+      ],
+      "tags": [
+        "游戏",
+        "Wine",
+        "开源"
+      ],
+      "install": {
+        "deb": "lutris",
+        "url": "https://d.spark-app.store/store/others/lutris/lutris_0.5.18_all.deb"
+      },
       "homepage": "https://lutris.net/",
-      "license": "GPL-3.0"
-    },
-    {
-      "id": "bottles",
-      "name": "Bottles",
-      "cn": "Wine 容器管理",
-      "desc": "给每个 Windows 程序一个独立 Wine 环境",
-      "long": "不同软件依赖的 Wine 版本和组件经常冲突，分瓶管理能避免互相污染。适合跑绿色软件和小工具。",
-      "cats": ["game", "system"],
-      "tags": ["Wine", "兼容层", "开源"],
-      "install": { "flatpak": "com.usebottles.bottles" },
-      "homepage": "https://usebottles.com/",
-      "license": "GPL-3.0"
-    },
-    {
-      "id": "heroic",
-      "name": "Heroic Games Launcher",
-      "cn": "Epic/GOG 启动器",
-      "desc": "在 Linux 上玩 Epic 和 GOG 的游戏",
-      "long": "支持 Epic、GOG、Amazon 三个平台，自带 Wine 版本管理和云存档。Epic 免费游戏照样能领。",
-      "cats": ["game"],
-      "tags": ["游戏", "Epic", "开源"],
-      "install": { "flatpak": "com.heroicgameslauncher.hgl" },
-      "homepage": "https://heroicgameslauncher.com/",
-      "license": "GPL-3.0"
-    },
-    {
-      "id": "prism",
-      "name": "Prism Launcher",
-      "cn": "我的世界启动器",
-      "desc": "多版本、多整合包管理的 MC 启动器",
-      "long": "每个实例独立配置和 mod，互不干扰。支持微软账号登录和 CurseForge 整合包一键导入。",
-      "cats": ["game"],
-      "tags": ["Minecraft", "开源"],
-      "install": { "flatpak": "org.prismlauncher.PrismLauncher" },
-      "homepage": "https://prismlauncher.org/",
       "license": "GPL-3.0"
     }
   ]

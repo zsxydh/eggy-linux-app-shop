@@ -232,6 +232,67 @@ async function installAppImage(item, log, connections = 0, signal) {
   return { ok: true, method: 'appimage', target: dest, bytes };
 }
 
+async function installDeb(item, log, connections = 0, signal) {
+  const plan = item.install || {};
+  const url = plan.url;
+  const pkg = plan.deb;
+  if (!url) return { ok: false, method: 'deb', error: '缺少下载地址' };
+
+  const tools = await detectTools();
+  if (!tools.pkexec) {
+    return {
+      ok: false,
+      method: 'deb',
+      error: '缺少 pkexec（polkit），无法弹出提权窗口',
+      hint: '请到终端手动执行：sudo apt install ./<文件名>.deb'
+    };
+  }
+
+  const tmpDir = path.join(os.tmpdir(), 'appdock-deb');
+  fs.mkdirSync(tmpDir, { recursive: true });
+  const safe = String(pkg || item.name || 'package').replace(/[^\w.-]/g, '_');
+  const dest = path.join(tmpDir, `${safe}.deb`);
+
+  log(`› 下载安装包 ${safe}.deb\n`);
+
+  let lastLog = 0;
+  const { bytes, parts, seconds } = await fetcher.download(url, dest, {
+    connections,
+    signal,
+    onProgress: (p) => {
+      if (p.done) return;
+      const now = Date.now();
+      if (now - lastLog < 1500 && !p.total) return;
+      lastLog = now;
+      const pct = p.total ? `${Math.floor((p.got / p.total) * 100)}%` : '';
+      const mb = `${(p.got / 1048576).toFixed(1)}${p.total ? `/${(p.total / 1048576).toFixed(1)}` : ''} MB`;
+      log(`   ${pct} ${mb}  ${p.speed.toFixed(2)} MB/s  ${p.parts} 连接\n`);
+    }
+  });
+
+  log(`✓ 下载完成 ${(bytes / 1048576).toFixed(1)} MB，${parts} 连接，${seconds.toFixed(1)} 秒，均速 ${(bytes / 1048576 / Math.max(0.1, seconds)).toFixed(2)} MB/s\n`);
+  log('› 安装中，会弹出授权窗口\n');
+
+  // apt 能顺带解决依赖，失败再退回 dpkg
+  let res = await sh('pkexec', ['apt-get', 'install', '-y', dest], log);
+  if (res.code !== 0) {
+    log('› apt 未成功，改用 dpkg 直接安装\n');
+    res = await sh('pkexec', ['dpkg', '-i', dest], log);
+  }
+
+  try {
+    fs.unlinkSync(dest);
+  } catch (_) {}
+
+  if (res.code === 0) return { ok: true, method: 'deb', target: pkg, bytes };
+  return {
+    ok: false,
+    method: 'deb',
+    error: `安装退出码 ${res.code}`,
+    hint: '可能是缺少依赖或被系统策略拦截，可手动执行 sudo apt install -f 修复依赖。'
+  };
+}
+
 async function install(item, { log = () => {}, connections = 0, signal = null } = {}) {
   const plan = (item && item.install) || {};
 
@@ -244,6 +305,7 @@ async function install(item, { log = () => {}, connections = 0, signal = null } 
     };
   }
 
+  if (plan.deb && plan.url) return installDeb(item, log, connections, signal);
   if (plan.flatpak) return installFlatpak(plan.flatpak, log);
   if (plan.apt) return installApt(plan.apt, log);
   if (plan.appimage) return installAppImage(item, log, connections, signal);
@@ -304,6 +366,13 @@ async function uninstall(item, { log = () => {} } = {}) {
     return res.code === 0
       ? { ok: true, method: 'flatpak', target: plan.flatpak }
       : { ok: false, method: 'flatpak', error: `flatpak 退出码 ${res.code}` };
+  }
+  if (plan.deb) {
+    log(`› 卸载 ${plan.deb}\n`);
+    const res = await sh('pkexec', ['apt-get', 'remove', '-y', plan.deb], log);
+    return res.code === 0
+      ? { ok: true, method: 'deb', target: plan.deb }
+      : { ok: false, method: 'deb', error: `apt-get 退出码 ${res.code}` };
   }
   if (plan.apt) {
     log(`› 卸载 ${plan.apt}\n`);
