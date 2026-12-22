@@ -1,7 +1,7 @@
 {
   "name": "appdock",
   "productName": "eggy 应用商店",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Linux 桌面应用商店，界面与数据全部打包进应用",
   "main": "src/main/main.js",
   "author": "zhangky",

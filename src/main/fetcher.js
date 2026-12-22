@@ -9,9 +9,15 @@
 
 const fsp = require('node:fs/promises');
 
-let _net = null;
-try { _net = require('electron').net; } catch (e) {}
-const doFetch = _net ? _net.fetch.bind(_net) : globalThis.fetch;
+// 关键：必须用 Node 自带的 undici fetch。Chromium 的 net.fetch 对同一主机
+// 最多只开 6 条 TCP，128 路分片请求全被塞进这 6 条里排队，多线程等于白开。
+const nodeFetch = typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : null;
+let _netFallback = null;
+try {
+  const _e = require('electron');
+  if (_e && _e.net && typeof _e.net.fetch === 'function') _netFallback = _e.net.fetch.bind(_e.net);
+} catch (e) {}
+const doFetch = nodeFetch || _netFallback;
 
 const MB = 1048576;
 const UA = 'AppDock/0.2 (+flatpak client)';
@@ -22,8 +28,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function autoConnections(size) {
   if (!size || size < 4 * MB) return 1;
   if (size < 16 * MB) return 8;
-  if (size < 64 * MB) return 32;
-  return 128;
+  if (size < 64 * MB) return 16;
+  return 32;
 }
 
 async function probeSize(url, signal) {
@@ -120,7 +126,7 @@ async function download(url, dest, opts = {}) {
   const { onProgress, signal } = opts;
 
   const { len, ranges } = await probeSize(url, signal);
-  const wanted = opts.connections ? Math.min(opts.connections, 256) : autoConnections(len);
+  const wanted = opts.connections ? Math.min(opts.connections, 64) : autoConnections(len);
   const parts = ranges && len ? Math.max(1, wanted) : 1;
 
   const state = { got: 0 };

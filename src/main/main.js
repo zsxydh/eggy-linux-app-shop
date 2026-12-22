@@ -285,7 +285,7 @@ ipcMain.handle('sys:install', async (event, item) => {
     const turbo = Boolean(settings.turbo);
     const want = Math.floor(Number(settings.downloadConnections) || 0);
     // 瓒呴珮閫熸ā寮忥細鎸夌敤鎴烽鍒嗛厤鐨勭嚎绋嬫暟璧帮紝1鈥?56锛涘叧鎺夊氨鎸夋枃浠跺ぇ灏忚嚜閫傚簲
-    const connections = turbo ? Math.max(1, Math.min(256, want || 128)) : 0;
+    const connections = turbo ? Math.max(1, Math.min(64, want || 32)) : 0;
     const result = await installer.install(item, { log, connections });
     if (!event.sender.isDestroyed()) event.sender.send('install:done', result);
     return result;

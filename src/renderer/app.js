@@ -934,7 +934,7 @@ async function openSourceModal() {
   $('#api-base').value = (settings && settings.apiBase) || '';
   const turbo = Boolean(settings && settings.turbo);
   $('#turbo-toggle').checked = turbo;
-  $('#dl-conn').value = String(Math.floor(Number(settings && settings.downloadConnections)) || 128);
+  $('#dl-conn').value = String(Math.floor(Number(settings && settings.downloadConnections)) || 32);
   $('#dl-conn').disabled = !turbo;
   $('#proxy-input').value = (settings && settings.proxy) || '';
   $('#deepl-key').value = (settings && settings.deepLKey) || '';
