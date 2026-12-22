@@ -167,6 +167,43 @@ function createWindow() {
   });
 }
 
+// Linux：装好后第一次启动时，在用户桌面放一个启动快捷方式
+function ensureDesktopShortcut() {
+  if (process.platform !== 'linux' || isDev) return;
+  if (process.env.APPIMAGE) return; // AppImage 路径是临时的，不适合作桌面入口
+  try {
+    const home = require('node:os').homedir();
+    let desk = path.join(home, 'Desktop');
+    try {
+      const conf = fs.readFileSync(path.join(home, '.config', 'user-dirs.dirs'), 'utf8');
+      const m = conf.match(/^XDG_DESKTOP_DIR="?([^"\n]+)"?/m);
+      if (m && m[1]) desk = m[1].replace('$HOME', home);
+    } catch (_) {}
+    if (!fs.existsSync(desk)) {
+      const alt = path.join(home, '桌面');
+      if (fs.existsSync(alt)) desk = alt;
+      else return;
+    }
+    const target = path.join(desk, 'eggy-appdock.desktop');
+    if (fs.existsSync(target)) return;
+    const text = [
+      '[Desktop Entry]',
+      'Type=Application',
+      'Name=eggy 应用商店',
+      'Comment=Linux 应用商店',
+      'Exec="' + process.execPath + '" %U',
+      'Icon=appdock',
+      'Terminal=false',
+      'Categories=System;PackageManager;',
+      'StartupWMClass=AppDock',
+      'StartupNotify=true'
+    ].join('\n') + '\n';
+    fs.writeFileSync(target, text);
+    try { fs.chmodSync(target, 0o755); } catch (_) {}
+    execFile('gio', ['set', target, 'metadata::trusted', 'true'], () => {});
+  } catch (_) {}
+}
+
 app.whenReady().then(() => {
   const settings = readSettings();
   translate.init(app.getPath('userData'));
@@ -192,6 +229,7 @@ app.whenReady().then(() => {
     }
   });
 
+  ensureDesktopShortcut();
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

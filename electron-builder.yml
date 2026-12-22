@@ -1,5 +1,6 @@
 appId: store.appdock.desktop
 productName: AppDock
+executableName: appdock
 copyright: Copyright © 2026
 
 directories:
@@ -30,10 +31,12 @@ linux:
   description: 收录常用 Linux 桌面软件，本地安装，无需联网浏览。
   desktop:
     entry:
-      Name: AppDock
+      Name: eggy 应用商店
       Comment: Linux 应用商店
       Categories: System;PackageManager;
       Keywords: app;store;software;package;
+      StartupWMClass: AppDock
+      StartupNotify: "true"
 
 deb:
   depends:
