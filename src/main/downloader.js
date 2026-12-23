@@ -42,6 +42,7 @@ function uninstall(dir) {
  */
 async function download(url, dest, opts = {}) {
   const want = Math.max(0, Math.floor(Number(opts.connections) || 0));
+  const splitKb = Math.max(64, Math.floor(Number(opts.splitKb) || 64));
   const info = py.status(userData());
   const say = (t) => {
     if (opts.onLog) opts.onLog(t);
@@ -54,6 +55,7 @@ async function download(url, dest, opts = {}) {
     try {
       const r = await py.download(url, dest, {
         threads,
+        splitKb,
         onProgress: opts.onProgress,
         signal: opts.signal,
         userDataDir: userData()

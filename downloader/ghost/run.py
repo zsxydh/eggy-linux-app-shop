@@ -142,16 +142,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--threads", type=int, default=cfg.preBlockNum.value)
     parser.add_argument("--no-resume", action="store_true")
     parser.add_argument("--stop-file", default="")
-    parser.add_argument("--split-mb", type=int, default=8, help="分片切分阈值（MB），0 用上游默认")
+    parser.add_argument("--split-kb", type=int, default=64, help="分片切分阈值（KB），下限 64")
     parser.add_argument("--profile", default="", help="TLS/HTTP2 指纹，如 raw / chrome136")
-    parser.add_argument("--accel", action="store_true", help="启用上游的自动加速（默认关闭）")
+    parser.add_argument("--no-accel", action="store_true", help="关闭上游的自动提速（默认开启）")
     args = parser.parse_args(argv)
 
-    if args.split_mb > 0:
-        cfg.maxReassignSize.set(args.split_mb * 1024)
+    if args.split_kb > 0:
+        cfg.maxReassignSize.set(max(64, args.split_kb))
     if args.profile:
         cfg.clientProfile.set(args.profile)
-    if not args.accel:
+    if args.no_accel:
         cfg.autoSpeedUp.set(False)
 
     stopFile = Path(args.stop_file) if args.stop_file else None

@@ -41,12 +41,19 @@ jobs:
       - name: 打包 deb
         run: npx electron-builder --linux deb --publish never
 
+      # 下载引擎编成单文件可执行程序，装机后不需要 python3 也不用 pip
+      - name: 构建原生下载器
+        run: |
+          python3 -m pip install --quiet --disable-pip-version-check \
+            nuitka ordered-set zstandard wreq loguru certifi
+          bash downloader/build-native.sh
+
       # 下载模块单独打一个 zip，和主包一起挂到同一个 Release
       - name: 打包下载模块
         run: |
           cd downloader
           find . -name '__pycache__' -type d -prune -exec rm -rf {} +
-          zip -r "../dist/eggy-downloader-${GITHUB_REF_NAME#v}.zip" . -x '.*' -x '__pycache__/*' -x '*/__pycache__/*' -x '*.pyc'
+          zip -r "../dist/eggy-downloader-${GITHUB_REF_NAME#v}.zip" . -x '.*' -x '__pycache__/*' -x '*/__pycache__/*' -x '*.pyc' -x '*.build/*'
           cd ..
           ls -lh dist/
 

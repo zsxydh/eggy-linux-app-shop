@@ -25,6 +25,7 @@ const settingsPath = () => path.join(app.getPath('userData'), 'settings.json');
 const SETTINGS_DEFAULTS = {
   turbo: true,
   downloadConnections: 256,
+  downloadSplitKb: 64,
   trayResident: true,
   notifyUpdates: true,
   autoUpdateApps: false,
@@ -315,7 +316,11 @@ app.whenReady().then(() => {
         () => {},
         downloadConnections()
       ),
-    applyApps: (ids) => installer.updatePackages(ids, () => {}, catalog ? catalog.list() : []),
+    applyApps: (ids) =>
+        installer.updatePackages(ids, () => {}, catalog ? catalog.list() : [], {
+          connections: downloadConnections(),
+          splitKb: downloadSplitKb()
+        }),
     focus: () => {
       if (!win || win.isDestroyed()) createWindow();
       else {
@@ -439,10 +444,12 @@ ipcMain.handle('module:status', async () => {
   return {
     available: info.available,
     installed: info.installed,
+    mode: info.mode,
     cap: info.cap,
     python: info.python,
     script: info.script,
     reason: info.reason,
+    deps: info.deps,
     lastEngine: process.env.APPDOCK_LAST_ENGINE || ''
   };
 });
@@ -521,7 +528,11 @@ ipcMain.handle('sys:install', async (event, item) => {
     if (!event.sender.isDestroyed()) event.sender.send('install:log', String(text));
   };
   try {
-    const result = await installer.install(item, { log, connections: downloadConnections() });
+    const result = await installer.install(item, {
+      log,
+      connections: downloadConnections(),
+      splitKb: downloadSplitKb()
+    });
     if (!event.sender.isDestroyed()) event.sender.send('install:done', result);
     return result;
   } catch (err) {
@@ -540,7 +551,10 @@ ipcMain.handle('apps:update', async (event, ids) => {
     if (!event.sender.isDestroyed()) event.sender.send('install:log', String(text));
   };
   try {
-    return await installer.updatePackages(ids, log, catalog.list());
+    return await installer.updatePackages(ids, log, catalog.list(), {
+        connections: downloadConnections(),
+        splitKb: downloadSplitKb()
+      });
   } catch (err) {
     return { ok: false, error: String((err && err.message) || err) };
   }
@@ -635,6 +649,12 @@ function downloadConnections() {
   return Math.max(1, Math.min(downloader.cap(), want));
 }
 
+// 分片阈值：剩余区间超过这个大小才允许再切一刀，上游下限 64KB
+function downloadSplitKb() {
+  const s = readSettings();
+  return Math.max(64, Math.floor(Number(s.downloadSplitKb) || 0) || 64);
+}
+
 ipcMain.handle('update:check', async () => checkSelfUpdate());
 
 // 下载新版 deb 并交给系统安装器，走的是和装应用同一条链路
@@ -648,7 +668,9 @@ ipcMain.handle('update:install', async (event, url) => {
     const r = await installer.installDeb(
       { name: 'eggy 应用商店', install: { deb: 'appdock-update', url: target } },
       log,
-      downloadConnections()
+      downloadConnections(),
+      null,
+      downloadSplitKb()
     );
     if (r && r.ok) {
       if (!event.sender.isDestroyed()) event.sender.send('install:done', r);

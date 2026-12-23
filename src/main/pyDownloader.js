@@ -14,6 +14,7 @@ const zlib = require('node:zlib');
 const { spawn, execFileSync } = require('node:child_process');
 
 const MODULE_DIR_NAME = 'downloader';
+const BIN_NAME = 'eggy-dl';
 const SCRIPT_REL = path.join('ghost', 'run.py');
 const REQUIRED_PY = ['wreq', 'loguru', 'certifi'];
 
@@ -31,6 +32,11 @@ function moduleDir(userDataDir) {
 
 function installedScript(userDataDir) {
   return path.join(moduleDir(userDataDir), SCRIPT_REL);
+}
+
+/** Nuitka 编出来的单文件可执行程序，有它就不用 python 和 pip */
+function installedBinary(userDataDir) {
+  return userDataDir ? path.join(moduleDir(userDataDir), BIN_NAME) : '';
 }
 
 function findPython() {
@@ -65,27 +71,52 @@ function missingDeps(python) {
 let cached = null;
 
 /**
+ * 原生二进制优先：有 eggy-dl 就直接用，完全不碰 python。
+ * 没有二进制才退回 python3 + 源码，并检查 pip 依赖。
+ *
  * @param {string} userDataDir
- * @returns {{available:boolean, python:string, script:string, cap:number, reason:string, installed:boolean, deps:string[]}}
+ * @returns {{available:boolean, mode:string, binary:string, python:string, script:string, cap:number, reason:string, installed:boolean, deps:string[]}}
  */
 function status(userDataDir) {
   if (cached && cached.dir === userDataDir) return cached.info;
-  const python = findPython();
+
+  const binary = installedBinary(userDataDir);
+  const hasBinary = Boolean(binary && fs.existsSync(binary));
   const script = userDataDir ? installedScript(userDataDir) : '';
   const installed = Boolean(script && fs.existsSync(script));
+
+  if (hasBinary) {
+    const info = {
+      available: true,
+      mode: 'native',
+      binary,
+      python: '',
+      script,
+      installed: true,
+      cap: 256,
+      reason: '',
+      deps: []
+    };
+    cached = { dir: userDataDir, info };
+    return info;
+  }
+
+  const python = findPython();
   const deps = python && installed ? missingDeps(python) : REQUIRED_PY.slice();
   const available = Boolean(python && installed && deps.length === 0);
 
   let reason = '';
-  if (!python) reason = '缺少 python3';
-  else if (!installed) reason = '模块未安装';
+  if (!installed) reason = '模块未安装';
+  else if (!python) reason = '缺少 python3';
   else if (deps.length) reason = '缺少依赖 ' + deps.join(' ');
 
   const info = {
     available,
-    installed,
+    mode: 'python',
+    binary: '',
     python,
     script,
+    installed,
     cap: available ? 256 : 1,
     reason,
     deps
@@ -115,18 +146,25 @@ function install(userDataDir) {
 function installFromZip(userDataDir, zipPath) {
   const buf = fs.readFileSync(zipPath);
   const files = extractAll(buf);
-  if (!files.some((f) => f.name.replace(/\\/g, '/').endsWith('ghost/run.py'))) {
-    throw new Error('zip 里没找到 ghost/run.py');
+  const names = files.map((f) => f.name.replace(/\\/g, '/').replace(/^\.\//, ''));
+  const hasBinary = names.some((n) => n === BIN_NAME);
+  if (!hasBinary && !names.some((n) => n.endsWith('ghost/run.py'))) {
+    throw new Error('zip 里既没有 ' + BIN_NAME + ' 也没有 ghost/run.py');
   }
   const dir = moduleDir(userDataDir);
   fs.mkdirSync(dir, { recursive: true });
-  for (const file of files) {
-    const rel = file.name.replace(/\\/g, '/').replace(/^\.\//, '');
-    if (rel.endsWith('/')) continue;
+  for (let i = 0; i < files.length; i += 1) {
+    const rel = names[i];
+    if (!rel || rel.endsWith('/')) continue;
     const dest = path.join(dir, rel);
     if (!dest.startsWith(dir)) continue; // 防目录穿越
     fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.writeFileSync(dest, file.data);
+    fs.writeFileSync(dest, files[i].data);
+    if (rel === BIN_NAME) {
+      try {
+        fs.chmodSync(dest, 0o755);
+      } catch (_) {}
+    }
   }
   return refresh(userDataDir);
 }
@@ -152,21 +190,29 @@ function extractAll(buf) {
   return out;
 }
 
-/** 给引擎补齐 pip 依赖，PEP 668 环境自动加 --break-system-packages */
+/** 给引擎补齐 pip 依赖：先走清华镜像，失败再回官方源；PEP 668 环境自动加 --break-system-packages */
 function installDeps(userDataDir) {
   const info = refresh(userDataDir);
   if (!info.python) throw new Error('缺少 python3');
+  const mirror = 'https://pypi.tuna.tsinghua.edu.cn/simple';
   const base = ['-m', 'pip', 'install', '--user', '--disable-pip-version-check', ...REQUIRED_PY];
-  const attempts = [base, [...base, '--break-system-packages']];
+  const attempts = [
+    [...base, '-i', mirror],
+    [...base, '-i', mirror, '--break-system-packages'],
+    [...base],
+    [...base, '--break-system-packages']
+  ];
   let last = '';
   for (const args of attempts) {
     try {
-      execFileSync(info.python, args, { timeout: 180000, encoding: 'utf8' });
+      execFileSync(info.python, args, { timeout: 300000, encoding: 'utf8' });
       last = '';
       break;
     } catch (e) {
       last = String(e.stderr || e.message || '');
-      if (!/externally-managed|break-system-packages/i.test(last)) break;
+      if (!/externally-managed|break-system-packages|network|timed out|ConnectionError|ReadTimeout/i.test(last)) {
+        break;
+      }
     }
   }
   if (last) throw new Error('依赖安装失败：' + last.split('\n').filter(Boolean).slice(-3).join(' '));
@@ -182,27 +228,29 @@ function uninstall(userDataDir) {
 }
 
 /**
- * 用 Python 引擎下载，onProgress 回调格式与内置引擎一致。
- * 默认 --split-mb 8：上游切分阈值太小会导致频繁重连，实测反而更慢。
+ * 用引擎下载，onProgress 回调格式与内置引擎一致。
+ * 分片阈值 64KB（上游下限）：剩余区间超过 64KB 就允许再切一刀。
+ * 原生二进制存在时不需要 python 解释器。
  */
 function download(url, dest, opts = {}) {
-  const { threads = 8, onProgress, signal, userDataDir } = opts;
+  const { threads = 8, onProgress, signal, userDataDir, splitKb = 64 } = opts;
   const info = status(userDataDir);
   if (!info.available) {
     return Promise.reject(new Error('下载模块未就绪：' + (info.reason || '未知')));
   }
+  const native = info.mode === 'native';
 
   return new Promise((resolve, reject) => {
-    const args = [
-      info.script,
+    const tail = [
       '--url', url,
       '--out', dest,
       '--threads', String(threads),
-      '--split-mb', '8'
+      '--split-kb', String(Math.max(64, Number(splitKb) || 64))
     ];
+    const args = native ? tail : [info.script, ...tail];
     let child;
     try {
-      child = spawn(info.python, args, {
+      child = spawn(native ? info.binary : info.python, args, {
         env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8', LC_ALL: 'C.UTF-8' }
       });
     } catch (e) {
@@ -277,7 +325,7 @@ function download(url, dest, opts = {}) {
         } catch (_) {}
         const bytes = size || got || total;
         if (onProgress) onProgress({ got: bytes, total: bytes, speed: 0, parts, done: true });
-        resolve({ bytes, parts, engine: 'python', splits: splitCount });
+        resolve({ bytes, parts, engine: native ? 'native' : 'python', splits: splitCount });
       } else {
         reject(new Error(failed || '下载模块退出码 ' + code));
       }
@@ -294,5 +342,6 @@ module.exports = {
   uninstall,
   download,
   moduleDir,
-  installedScript
+  installedScript,
+  installedBinary
 };

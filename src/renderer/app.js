@@ -806,6 +806,11 @@ async function openSourceModal() {
     $('#dl-conn').value = String(conns);
     $('#dl-conn').disabled = !turbo;
   }
+  const splitKb = Math.max(64, Math.floor(Number(settings.downloadSplitKb)) || 64);
+  if ($('#dl-split')) {
+    $('#dl-split').value = String(splitKb);
+    $('#dl-split').disabled = !turbo;
+  }
   if ($('#proxy-input')) $('#proxy-input').value = settings.proxy || '';
   if ($('#auto-tr')) $('#auto-tr').checked = settings.autoTranslate !== false;
   if ($('#opt-tray')) $('#opt-tray').checked = settings.trayResident !== false;
@@ -1043,6 +1048,14 @@ if (__autoTr) __autoTr.addEventListener('change', (e) => {
     toast($('#turbo-toggle').checked ? `下载固定 ${value} 连接` : '已保存，开启超高速后才生效');
   });
 
+  $('#dl-split-save')?.addEventListener('click', async () => {
+    const raw = Number($('#dl-split').value);
+    const value = Number.isFinite(raw) ? Math.max(64, Math.floor(raw)) : 64;
+    $('#dl-split').value = String(value);
+    await window.api.settingsSet({ downloadSplitKb: value });
+    toast(`分片阈值 ${value} KB`);
+  });
+
   $('#mod-check')?.addEventListener('click', async () => {
     const box = $('#mod-state');
     if (box) box.textContent = '检测中…';
@@ -1068,6 +1081,7 @@ if (__autoTr) __autoTr.addEventListener('change', (e) => {
   $('#turbo-toggle').addEventListener('change', async (e) => {
     const on = e.target.checked;
     $('#dl-conn').disabled = !on;
+    if ($('#dl-split')) $('#dl-split').disabled = !on;
     await window.api.settingsSet({ turbo: on });
     toast(on ? '已开启超高速下载' : '已关闭，改回按文件大小自适应');
   });
@@ -1083,6 +1097,7 @@ if (__autoTr) __autoTr.addEventListener('change', (e) => {
       await window.api.settingsSet({ proxy: raw, turbo: false });
       $('#turbo-toggle').checked = false;
       $('#dl-conn').disabled = true;
+      if ($('#dl-split')) $('#dl-split').disabled = true;
       toast('已走代理 ' + raw + '，超高速下载已关闭');
       return;
     }
@@ -1197,6 +1212,7 @@ if (__autoTr) __autoTr.addEventListener('change', (e) => {
       await window.api.settingsSet({ proxy: res.proxy, turbo: false });
       if ($('#turbo-toggle')) $('#turbo-toggle').checked = false;
       if ($('#dl-conn')) $('#dl-conn').disabled = true;
+      if ($('#dl-split')) $('#dl-split').disabled = true;
       if ($('#warp-port')) $('#warp-port').value = String(res.port);
       const box = $('#warp-out');
       if (box) box.textContent = '本地代理：' + res.proxy;

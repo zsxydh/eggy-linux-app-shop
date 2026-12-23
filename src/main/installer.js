@@ -222,7 +222,7 @@ async function installApt(pkg, log) {
   return { ok: false, method: 'apt', error: `apt 退出码 ${res.code}`, hint: `可尝试手动执行 sudo apt install ${pkg}` };
 }
 
-async function installAppImage(item, log, connections = 0, signal) {
+async function installAppImage(item, log, connections = 0, signal, splitKb = 64) {
   const appDir = path.join(os.homedir(), 'Applications');
   fs.mkdirSync(appDir, { recursive: true });
   const fileName = `${safeName(item.name)}.AppImage`;
@@ -233,6 +233,7 @@ async function installAppImage(item, log, connections = 0, signal) {
   let lastLog = 0;
   const { bytes, parts, seconds, engine } = await downloader.download(item.install.appimage, dest, {
     connections,
+      splitKb,
     signal,
     onProgress: (p) => {
       if (p.done) return;
@@ -255,7 +256,7 @@ async function installAppImage(item, log, connections = 0, signal) {
   return { ok: true, method: 'appimage', target: dest, bytes };
 }
 
-async function installDeb(item, log, connections = 0, signal) {
+async function installDeb(item, log, connections = 0, signal, splitKb = 64) {
   const plan = item.install || {};
   const url = plan.url;
   const pkg = plan.deb;
@@ -281,6 +282,7 @@ async function installDeb(item, log, connections = 0, signal) {
   let lastLog = 0;
   const { bytes, parts, seconds, engine } = await downloader.download(url, dest, {
     connections,
+      splitKb,
     signal,
     onLog: log,
     onProgress: (p) => {
@@ -353,7 +355,7 @@ async function installDeb(item, log, connections = 0, signal) {
   };
 }
 
-async function install(item, { log = () => {}, connections = 0, signal = null } = {}) {
+async function install(item, { log = () => {}, connections = 0, signal = null, splitKb = 64 } = {}) {
   const plan = (item && item.install) || {};
 
   if (!isLinux) {
@@ -365,9 +367,9 @@ async function install(item, { log = () => {}, connections = 0, signal = null } 
     };
   }
 
-  if (plan.deb && plan.url) return installDeb(item, log, connections, signal);
+  if (plan.deb && plan.url) return installDeb(item, log, connections, signal, splitKb);
   if (plan.apt) return installApt(plan.apt, log);
-  if (plan.appimage) return installAppImage(item, log, connections, signal);
+  if (plan.appimage) return installAppImage(item, log, connections, signal, splitKb);
   if (plan.snap) {
     log(`› 通过 snap 安装 ${plan.snap}\n`);
     const res = await sh('pkexec', ['snap', 'install', plan.snap], log);
@@ -415,7 +417,7 @@ async function listUpdates(catalog = []) {
   }
 }
 
-async function updatePackages(ids, log = () => {}, catalog = []) {
+async function updatePackages(ids, log = () => {}, catalog = [], opts = {}) {
   if (!isLinux) return { ok: false, error: '当前系统不是 Linux' };
   const list = Array.isArray(ids) ? ids.filter(Boolean) : [];
   if (!list.length) return { ok: true, updated: [] };
@@ -429,7 +431,11 @@ async function updatePackages(ids, log = () => {}, catalog = []) {
       continue;
     }
     log(`› 更新 ${app.name || app.id}\n`);
-    const res = await install(app, { log });
+    const res = await install(app, {
+      log,
+      connections: opts.connections || 0,
+      splitKb: opts.splitKb || 64
+    });
     if (res && res.ok) updated.push(id);
     else failed.push(id);
   }
