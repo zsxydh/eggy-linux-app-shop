@@ -1124,7 +1124,7 @@ if (__autoTr) __autoTr.addEventListener('change', (e) => {
   });
 
   // WARP 一律只报成功/失败，原始输出留在下面的命令行里
-  const warpFailHint = '失败 · 打开下方命令行看详情，看不懂可以问大飞鱼';
+  const warpFailHint = '失败 · 打开下方命令行看详情，看不懂可以问大肥鱼';
   const warpReport = (res, okText, failText) => {
     if (res && res.ok) {
       pushLog('✓ ' + (okText || '成功') + '\n');
