@@ -10,6 +10,8 @@ contextBridge.exposeInMainWorld('api', {
   tools: () => ipcRenderer.invoke('sys:tools'),
   checkEnv: () => ipcRenderer.invoke('sys:checkEnv'),
   ensureDeps: (pkgs) => ipcRenderer.invoke('sys:ensureDeps', pkgs),
+  moduleStatus: () => ipcRenderer.invoke('module:status'),
+  moduleInstall: () => ipcRenderer.invoke('module:install'),
   install: (item) => ipcRenderer.invoke('sys:install', item),
   uninstall: (item) => ipcRenderer.invoke('sys:uninstall', item),
   checkUpdate: () => ipcRenderer.invoke('update:check'),

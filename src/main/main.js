@@ -5,6 +5,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { execFile, spawn } = require('node:child_process');
 const installer = require('./installer');
+const downloader = require('./downloader');
 const { IndexStore } = require('./indexStore');
 const translate = require('./translate');
 const background = require('./background');
@@ -222,10 +223,15 @@ function ensureDesktopShortcut() {
 }
 
 app.whenReady().then(() => {
+  // 下载模块要靠这个找 userData，放在最前面
+  process.env.APPDOCK_USERDATA = app.getPath('userData');
+
   // 启动先自检关键导出，别等到用户点按钮才发现某个函数没挂上
   const need = ['probe', 'detectTools', 'checkEnv', 'ensureDeps', 'install', 'installDeb', 'uninstall', 'listUpdates', 'updatePackages', 'cancel'];
   const miss = need.filter((k) => typeof installer[k] !== 'function');
   if (miss.length) console.error('[appdock] installer 缺少导出：' + miss.join(', '));
+  const minfo = downloader.moduleStatus();
+  console.log('[appdock] 下载模块：' + (minfo.available ? '就绪，上限 ' + minfo.cap : '未就绪（' + minfo.reason + '），上限 ' + minfo.cap));
 
   const settings = readSettings();
   translate.init(app.getPath('userData'));
@@ -404,6 +410,44 @@ ipcMain.handle('sys:ensureDeps', async (event, pkgs) => {
   }
 });
 
+// 下载模块状态：装了就有 256，没装只能 8
+ipcMain.handle('module:status', async () => {
+  const info = downloader.refresh(app.getPath('userData'));
+  return {
+    available: info.available,
+    cap: info.cap,
+    python: info.python,
+    script: info.script,
+    reason: info.reason
+  };
+});
+
+// 现场装依赖再刷新一次，缺 python3 就在这里补
+ipcMain.handle('module:install', async (event) => {
+  const log = (text) => {
+    if (!event.sender.isDestroyed()) event.sender.send('install:log', String(text));
+  };
+  try {
+    let info = downloader.refresh(app.getPath('userData'));
+    if (!info.available) {
+      log('› 缺少 python3，开始安装…\n');
+      await installer.ensureDeps(['python3'], log);
+      info = downloader.refresh(app.getPath('userData'));
+    }
+    if (info.available) log('✓ 下载模块就绪，最高 ' + info.cap + ' 连接\n');
+    else log('✗ 模块仍不可用：' + info.reason + '\n');
+    return {
+      available: info.available,
+      cap: info.cap,
+      python: info.python,
+      script: info.script,
+      reason: info.reason
+    };
+  } catch (err) {
+    return { available: false, cap: 8, reason: String((err && err.message) || err) };
+  }
+});
+
 ipcMain.handle('sys:install', async (event, item) => {
   const log = (text) => {
     if (!event.sender.isDestroyed()) event.sender.send('install:log', String(text));
@@ -515,11 +559,12 @@ async function checkSelfUpdate() {
   }
 }
 
-// 统一按超高速设置的线程数走，更新和安装一个速度
+// 统一按超高速设置的线程数走；模块没装时上限只能到 8
 function downloadConnections() {
   const s = readSettings();
   if (!s.turbo) return 0;
-  return Math.max(1, Math.min(256, Math.floor(Number(s.downloadConnections) || 0) || 128));
+  const want = Math.floor(Number(s.downloadConnections) || 0) || 128;
+  return Math.max(1, Math.min(downloader.cap(), want));
 }
 
 ipcMain.handle('update:check', async () => checkSelfUpdate());

@@ -812,6 +812,33 @@ async function openSourceModal() {
   if ($('#opt-notify')) $('#opt-notify').checked = settings.notifyUpdates !== false;
   if ($('#opt-auto-app')) $('#opt-auto-app').checked = Boolean(settings.autoUpdateApps);
   if ($('#opt-auto-self')) $('#opt-auto-self').checked = Boolean(settings.autoUpdateSelf);
+  renderModuleState();
+}
+
+/* 下载模块状态：决定 #dl-conn 的上限是 256 还是 8 */
+let moduleInfo = { available: false, cap: 8 };
+
+function renderModuleState() {
+  window.api
+    .moduleStatus()
+    .then((info) => {
+      moduleInfo = info || moduleInfo;
+      const box = $('#mod-state');
+      const input = $('#dl-conn');
+      if (input) {
+        input.max = String(moduleInfo.cap);
+        const cur = Number(input.value) || 0;
+        if (cur > moduleInfo.cap) input.value = String(moduleInfo.cap);
+        input.placeholder = `预分配线程数 1 – ${moduleInfo.cap}`;
+      }
+      if (box) {
+        box.textContent = moduleInfo.available
+          ? `✓ 模块就绪，最高 ${moduleInfo.cap} 连接`
+          : `未安装模块，最高只能 ${moduleInfo.cap} 连接（${moduleInfo.reason || '未检测到 python3'}）`;
+        box.style.color = moduleInfo.available ? 'var(--ok, #58d68d)' : 'var(--muted)';
+      }
+    })
+    .catch(() => {});
 }
 
 function closeSourceModal() {
@@ -997,10 +1024,29 @@ if (__autoTr) __autoTr.addEventListener('change', (e) => {
   });
   $('#dl-conn-save').addEventListener('click', async () => {
     const raw = Number($('#dl-conn').value);
-    const value = Number.isFinite(raw) ? Math.max(1, Math.min(256, Math.floor(raw))) : 128;
+    const limit = moduleInfo.cap || 8;
+    const value = Number.isFinite(raw) ? Math.max(1, Math.min(limit, Math.floor(raw))) : limit;
     $('#dl-conn').value = String(value);
     await window.api.settingsSet({ downloadConnections: value });
+    if (!moduleInfo.available && raw > 8) {
+      toast(`没装下载模块，最多 ${limit} 连接`);
+      return;
+    }
     toast($('#turbo-toggle').checked ? `下载固定 ${value} 连接` : '已保存，开启超高速后才生效');
+  });
+
+  $('#mod-check')?.addEventListener('click', async () => {
+    const box = $('#mod-state');
+    if (box) box.textContent = '检测中…';
+    await renderModuleState();
+    toast(moduleInfo.available ? `模块可用，上限 ${moduleInfo.cap}` : '模块未就绪，上限 8');
+  });
+
+  $('#mod-install')?.addEventListener('click', async () => {
+    resetConsole('安装下载模块');
+    await window.api.moduleInstall();
+    await renderModuleState();
+    toast(moduleInfo.available ? `模块已就绪，最高 ${moduleInfo.cap} 连接` : '模块仍不可用，看控制台日志');
   });
   $('#turbo-toggle').addEventListener('change', async (e) => {
     const on = e.target.checked;

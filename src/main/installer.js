@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const https = require('node:https');
 const http = require('node:http');
-const fetcher = require('./fetcher');
+const downloader = require('./downloader');
 
 const isLinux = process.platform === 'linux';
 let activeChild = null;
@@ -231,7 +231,7 @@ async function installAppImage(item, log, connections = 0, signal) {
   log(`› 下载到 ${dest}\n`);
 
   let lastLog = 0;
-  const { bytes, parts, seconds } = await fetcher.download(item.install.appimage, dest, {
+  const { bytes, parts, seconds } = await downloader.download(item.install.appimage, dest, {
     connections,
     signal,
     onProgress: (p) => {
@@ -279,9 +279,10 @@ async function installDeb(item, log, connections = 0, signal) {
   log(`› 下载安装包 ${safe}.deb\n`);
 
   let lastLog = 0;
-  const { bytes, parts, seconds } = await fetcher.download(url, dest, {
+  const { bytes, parts, seconds, engine } = await downloader.download(url, dest, {
     connections,
     signal,
+    onLog: log,
     onProgress: (p) => {
       if (p.done) return;
       const now = Date.now();
@@ -293,7 +294,7 @@ async function installDeb(item, log, connections = 0, signal) {
     }
   });
 
-  log(`✓ 下载完成 ${(bytes / 1048576).toFixed(1)} MB，${parts} 连接，${seconds.toFixed(1)} 秒，均速 ${(bytes / 1048576 / Math.max(0.1, seconds)).toFixed(2)} MB/s\n`);
+  log(`✓ 下载完成 ${(bytes / 1048576).toFixed(1)} MB，${parts} 连接，${seconds.toFixed(1)} 秒，均速 ${(bytes / 1048576 / Math.max(0.1, seconds)).toFixed(2)} MB/s${engine === 'python' ? '（模块引擎）' : ''}\n`);
   // 先看包里声明的依赖，能提前告诉用户这包装不装得了
   let depends = '';
   try {
