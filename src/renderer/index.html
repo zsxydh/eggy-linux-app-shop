@@ -88,7 +88,7 @@
         <span class="cd-spacer"></span>
         <button class="cd-btn" id="cd-copy">复制</button>
         <button class="cd-btn" id="cd-clear">清空</button>
-        <button class="cd-btn" id="cd-hide">收起</button>
+        <button class="cd-btn cd-close" id="cd-close" aria-label="关闭">✕</button>
       </div>
       <pre class="cd-body" id="d-console"></pre>
     </div>
@@ -145,7 +145,7 @@
         <div class="turbo">
           <label class="turbo-head">
             <span>网络与代理</span>
-            <em>填 WARP 本地代理后，索引刷新与下载全部走它</em>
+            <em>开 WARP 本地代理后，索引刷新与下载全部走它</em>
           </label>
           <div class="api-row">
             <input
@@ -154,14 +154,23 @@
               placeholder="socks5://127.0.0.1:40000（留空直连）"
               spellcheck="false"
             />
-            <button class="btn" id="proxy-save">保存</button>
+            <input
+              class="src-custom show"
+              id="warp-port"
+              type="number"
+              min="1"
+              max="65535"
+              placeholder="端口 40000"
+              spellcheck="false"
+            />
           </div>
           <div class="warp-row">
-            <button class="btn primary" id="warp-install">一键安装 WARP</button>
+            <button class="btn primary" id="warp-install">安装 WARP</button>
+            <button class="btn" id="warp-on">开启代理</button>
+            <button class="btn" id="warp-off">关闭代理</button>
             <button class="btn" id="warp-status">查状态</button>
-            <button class="btn" id="warp-connect">连接</button>
-            <button class="btn" id="warp-disconnect">断开</button>
             <button class="btn" id="warp-register">注册设备</button>
+            <button class="btn" id="warp-version">版本</button>
           </div>
           <pre class="warp-out" id="warp-out">warp-cli：未检测</pre>
         </div>

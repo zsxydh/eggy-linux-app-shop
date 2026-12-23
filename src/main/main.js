@@ -132,8 +132,31 @@ function createWindow() {
             })()`);
             await sleep(400);
           }
-          if (withCtx) {
+          if (process.argv.includes('--shot-dock')) {
+            // 只摆一份假日志出来看样式，不碰真实安装流程
             await win.webContents.executeJavaScript(`(() => {
+              const dock = document.getElementById('console-dock');
+              const body = document.getElementById('d-console');
+              const title = document.getElementById('cd-title');
+              if (title) title.textContent = '正在安装 360 安全卫士（Linux）';
+              if (body) body.textContent = [
+                '$ dpkg-deb -I /tmp/appdock/360safe.deb',
+                'Depends: libgtk-3-0, libnotify4, libnss3, libxss1',
+                '> 已安装依赖：libgtk-3-0 libnotify4 libnss3',
+                '> 下载模块就绪，128 连接',
+                '   74% 126.9/169.7 MB  4.48 MB/s  128 连接',
+                '   92% 156.1/169.7 MB  4.91 MB/s  128 连接',
+                '✓ 下载完成 169.7 MB，128 连接，34.6 秒，均速 4.91 MB/s（模块引擎）',
+                '$ dpkg -i /tmp/appdock/360safe.deb',
+                '正在解压 360safe (12.0.0.7601) ...',
+                '正在设置 360safe (12.0.0.7601) ...',
+                '✓ 360 安全卫士（Linux） 安装完成'
+              ].join('\\n');
+              if (dock) { dock.classList.add('show'); dock.classList.remove('min'); }
+            })()`);
+            await sleep(500);
+          }
+          if (withCtx) {            await win.webContents.executeJavaScript(`(() => {
               const card = document.querySelector('.card');
               if (!card) return;
               const r = card.getBoundingClientRect();
@@ -674,6 +697,7 @@ const WARP_ALLOWED = new Set([
   'mode doh',
   'mode warp+doh',
   'mode proxy',
+  'proxy port',
   'tunnel stats'
 ]);
 
@@ -737,10 +761,14 @@ ipcMain.handle('warp:install', async (event) => {
 
 ipcMain.handle('warp:run', async (event, cmd) => {
   const c = String(cmd || '').trim();
-  if (!WARP_ALLOWED.has(c)) return { ok: false, out: '不允许的命令' };
-  const args = c.split(/\s+/);
-  // 非 TTY 环境必须显式同意条款，否则 warp-cli 直接拒绝
-  if (c === 'registration new' && !args.includes('--accept-tos')) args.push('--accept-tos');
+  // proxy port 后面允许带数字
+  const portMatch = c.match(/^proxy port (\d{1,5})$/);
+  const label = portMatch ? 'proxy port' : c;
+  if (!WARP_ALLOWED.has(label)) return { ok: false, out: '不允许的命令' };
+  const args = portMatch ? ['proxy', 'port', portMatch[1]] : c.split(/\s+/);
+  // --accept-tos 是 warp-cli 的全局选项，必须写在子命令前面，
+  // 挂在 registration new 后面会被当成未知参数拒掉
+  if (c === 'registration new') args.unshift('--accept-tos');
 
   const log = (t) => {
     if (event && event.sender && !event.sender.isDestroyed()) event.sender.send('install:log', String(t));
@@ -773,6 +801,88 @@ ipcMain.handle('warp:port', async (_e, port) => {
     execFile('warp-cli', ['proxy', 'port', String(p)], { timeout: 20000 }, (err, stdout, stderr) => {
       const out = String(stdout || '').trim() || String(stderr || '').trim();
       resolve({ ok: !err, out, port: p });
+    });
+  });
+});
+
+ipcMain.handle('warp:version', async () => {
+  return new Promise((resolve) => {
+    execFile('warp-cli', ['--version'], { timeout: 15000 }, (err, stdout, stderr) => {
+      const out = String(stdout || stderr || '').trim();
+      resolve({ ok: !err, out: out || '未检测到 warp-cli' });
+    });
+  });
+});
+
+// 一条龙：切 proxy 模式 → 定端口 → 连上。端口留空就用 40000
+ipcMain.handle('warp:proxyOn', async (event, port) => {
+  const log = (t) => {
+    if (event && event.sender && !event.sender.isDestroyed()) event.sender.send('install:log', String(t));
+  };
+  const p = Math.max(1, Math.min(65535, Math.floor(Number(port) || 40000)));
+  const steps = [
+    ['mode', 'proxy'],
+    ['proxy', 'port', String(p)],
+    ['connect']
+  ];
+  for (const args of steps) {
+    log(`$ warp-cli ${args.join(' ')}\n`);
+    const ok = await new Promise((resolve) => {
+      let buf = '';
+      let child;
+      try {
+        child = spawn('warp-cli', args, { env: { ...process.env, LC_ALL: 'C.UTF-8' } });
+      } catch (err) {
+        log(String((err && err.message) || err) + '\n');
+        return resolve(false);
+      }
+      const push = (b) => {
+        const s = b.toString();
+        buf += s;
+        log(s.endsWith('\n') ? s : s + '\n');
+      };
+      child.stdout.on('data', push);
+      child.stderr.on('data', push);
+      child.on('error', (err) => {
+        log(String(err.message) + '\n');
+        resolve(false);
+      });
+      child.on('close', (code) => resolve(code === 0));
+    });
+    // 只有 connect 失败才真算失败，前两步的「已经是这个值」不算错
+    if (!ok && args[0] === 'connect') {
+      return { ok: false, port: p, out: '连接失败' };
+    }
+  }
+  log(`✓ 本地代理已开：socks5://127.0.0.1:${p}\n`);
+  return { ok: true, port: p, proxy: `socks5://127.0.0.1:${p}` };
+});
+
+ipcMain.handle('warp:proxyOff', async (event) => {
+  const log = (t) => {
+    if (event && event.sender && !event.sender.isDestroyed()) event.sender.send('install:log', String(t));
+  };
+  log('$ warp-cli disconnect\n');
+  return new Promise((resolve) => {
+    let buf = '';
+    let child;
+    try {
+      child = spawn('warp-cli', ['disconnect'], { env: { ...process.env, LC_ALL: 'C.UTF-8' } });
+    } catch (err) {
+      log(String((err && err.message) || err) + '\n');
+      return resolve({ ok: false, out: String((err && err.message) || err) });
+    }
+    const push = (b) => {
+      const s = b.toString();
+      buf += s;
+      log(s.endsWith('\n') ? s : s + '\n');
+    };
+    child.stdout.on('data', push);
+    child.stderr.on('data', push);
+    child.on('error', (err) => resolve({ ok: false, out: String(err.message) }));
+    child.on('close', (code) => {
+      log(code === 0 ? '✓ 本地代理已关闭\n' : '✗ 关闭失败\n');
+      resolve({ ok: code === 0, out: buf.trim() });
     });
   });
 });

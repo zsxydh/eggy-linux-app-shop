@@ -1064,7 +1064,7 @@ if (__autoTr) __autoTr.addEventListener('change', (e) => {
     toast(on ? '已开启超高速下载' : '已关闭，改回按文件大小自适应');
   });
 
-  $('#proxy-save').addEventListener('click', async () => {
+  $('#proxy-save')?.addEventListener('click', async () => {
     const raw = $('#proxy-input').value.trim();
     if (raw && !/^(socks5|socks4|http|https):\/\//i.test(raw)) {
       toast('代理要带协议头，例如 socks5://127.0.0.1:40000');
@@ -1131,8 +1131,38 @@ if (__autoTr) __autoTr.addEventListener('change', (e) => {
 
   $('#warp-status').addEventListener('click', () => warpRun('status', '查询 WARP 状态'));
   $('#warp-register').addEventListener('click', () => warpRun('registration new', '注册 WARP 设备'));
-  $('#warp-connect').addEventListener('click', () => warpRun('connect', '连接 WARP'));
-  $('#warp-disconnect').addEventListener('click', () => warpRun('disconnect', '断开 WARP'));
+  $('#warp-version').addEventListener('click', async () => {
+    resetConsole('WARP 版本');
+    const res = await window.api.warpVersion();
+    warpShow(res);
+    if (res && res.ok) pushLog('\n' + res.out + '\n');
+  });
+
+  // 一条龙开代理：切 proxy 模式 → 定端口 → connect → 把地址填进代理框并存下来
+  $('#warp-on').addEventListener('click', async () => {
+    const port = Math.floor(Number($('#warp-port').value)) || 40000;
+    resetConsole('开启 WARP 本地代理');
+    const res = await window.api.warpProxyOn(port);
+    if (res && res.ok) {
+      if ($('#proxy-input')) $('#proxy-input').value = res.proxy;
+      await window.api.settingsSet({ proxy: res.proxy, turbo: false });
+      if ($('#turbo-toggle')) $('#turbo-toggle').checked = false;
+      if ($('#dl-conn')) $('#dl-conn').disabled = true;
+      if ($('#warp-port')) $('#warp-port').value = String(res.port);
+      toast('已开本地代理 ' + res.proxy);
+    } else {
+      toast((res && res.out) || '开启失败');
+    }
+  });
+
+  $('#warp-off').addEventListener('click', async () => {
+    resetConsole('关闭 WARP 本地代理');
+    const res = await window.api.warpProxyOff();
+    await window.api.settingsSet({ proxy: '' });
+    if ($('#proxy-input')) $('#proxy-input').value = '';
+    toast(res && res.ok ? '已关闭代理，恢复直连' : '关闭失败');
+  });
+
   $('#src-test-all')?.addEventListener('click', () => {});
 
   function themeIcon(next) {
@@ -1194,8 +1224,13 @@ if (__autoTr) __autoTr.addEventListener('change', (e) => {
     window.api.copy(box ? box.textContent : '');
     toast('日志已复制');
   });
-  $('#cd-hide')?.addEventListener('click', () => {
-    $('#console-dock')?.classList.toggle('min');
+  $('#cd-close')?.addEventListener('click', () => {
+    const dock = $('#console-dock');
+    if (dock) {
+      dock.classList.remove('show', 'min');
+      dock.classList.add('closing');
+      setTimeout(() => dock.classList.remove('closing'), 200);
+    }
   });
 
   $('#btn-sync').addEventListener('click', runSync);

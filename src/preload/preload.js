@@ -10,8 +10,7 @@ contextBridge.exposeInMainWorld('api', {
   tools: () => ipcRenderer.invoke('sys:tools'),
   checkEnv: () => ipcRenderer.invoke('sys:checkEnv'),
   ensureDeps: (pkgs) => ipcRenderer.invoke('sys:ensureDeps', pkgs),
-  moduleStatus: () => ipcRenderer.invoke('module:status'),
-  moduleInstall: () => ipcRenderer.invoke('module:install'),
+  moduleStatus: () => ipcRenderer.invoke('module:status'),  moduleInstall: () => ipcRenderer.invoke('module:install'),
   moduleInstallZip: (zipPath) => ipcRenderer.invoke('module:installZip', zipPath),
   modulePickZip: () => ipcRenderer.invoke('module:pickZip'),
   moduleUninstall: () => ipcRenderer.invoke('module:uninstall'),
@@ -52,6 +51,9 @@ contextBridge.exposeInMainWorld('api', {
   warpRun: (cmd) => ipcRenderer.invoke('warp:run', cmd),
   warpInstall: () => ipcRenderer.invoke('warp:install'),
   warpPort: (port) => ipcRenderer.invoke('warp:port', port),
+  warpVersion: () => ipcRenderer.invoke('warp:version'),
+  warpProxyOn: (port) => ipcRenderer.invoke('warp:proxyOn', port),
+  warpProxyOff: () => ipcRenderer.invoke('warp:proxyOff'),
 
   onInstallLog: (cb) => {
     const handler = (_e, text) => cb(text);
