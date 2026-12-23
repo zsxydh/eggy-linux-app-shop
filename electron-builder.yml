@@ -9,6 +9,7 @@ directories:
 
 files:
   - src/**/*
+  - downloader/**/*
   - package.json
 
 asar: true

@@ -18,39 +18,59 @@ function refresh(dir) {
   return py.refresh(dir || userData());
 }
 
+function install(dir) {
+  return py.install(dir || userData());
+}
+
+function installFromZip(dir, zipPath) {
+  return py.installFromZip(dir || userData(), zipPath);
+}
+
+function uninstall(dir) {
+  return py.uninstall(dir || userData());
+}
+
 /**
- * 统一下载入口：连接数超过 8 且模块就绪时走 Python 引擎，
- * 否则回退内置引擎。回退时会把原因写进日志，不让用户蒙着。
+ * 统一下载入口。
+ *  模块就绪 → Python 引擎，连接数按设置放开到 1–256
+ *  模块缺失 → 内置引擎单线程，不硬撑并发
  */
 async function download(url, dest, opts = {}) {
   const want = Math.max(0, Math.floor(Number(opts.connections) || 0));
   const info = py.status(userData());
-  const hardCap = info.cap;
-  const effective = want ? Math.max(1, Math.min(want, hardCap)) : 0;
 
-  if (want > 8 && info.available) {
+  if (info.available) {
+    // want=0 表示超高速被关掉，退回单线程
+    const threads = want ? Math.max(1, Math.min(want, info.cap)) : 1;
     try {
-      const r = await py.download(url, dest, {
-        threads: effective,
+      return await py.download(url, dest, {
+        threads,
         onProgress: opts.onProgress,
         signal: opts.signal,
         userDataDir: userData()
       });
-      return r;
     } catch (err) {
       if (opts.signal && opts.signal.aborted) throw err;
-      if (opts.onLog) opts.onLog('› 模块引擎失败，回退内置引擎：' + (err && err.message) + '\n');
+      if (opts.onLog) opts.onLog('› 模块引擎失败，本次改用单线程重下：' + (err && err.message) + '\n');
     }
-  } else if (want > 8 && !info.available && opts.onLog) {
-    opts.onLog('› 未装下载模块，本次按 8 连接下载（设置里可安装模块解锁 256）\n');
+  } else if (opts.onLog) {
+    opts.onLog('› 未安装下载模块，本次单线程下载\n');
   }
 
   const r = await fetcher.download(url, dest, {
-    connections: effective,
+    connections: 1,
     onProgress: opts.onProgress,
     signal: opts.signal
   });
   return { ...r, engine: 'builtin' };
 }
 
-module.exports = { download, cap, moduleStatus, refresh };
+module.exports = {
+  download,
+  cap,
+  moduleStatus,
+  refresh,
+  install,
+  installFromZip,
+  uninstall
+};

@@ -815,8 +815,8 @@ async function openSourceModal() {
   renderModuleState();
 }
 
-/* 下载模块状态：决定 #dl-conn 的上限是 256 还是 8 */
-let moduleInfo = { available: false, cap: 8 };
+/* 下载模块状态：决定 #dl-conn 的上限是 256 还是 1 */
+let moduleInfo = { available: false, cap: 1 };
 
 function renderModuleState() {
   window.api
@@ -833,8 +833,8 @@ function renderModuleState() {
       }
       if (box) {
         box.textContent = moduleInfo.available
-          ? `✓ 模块就绪，最高 ${moduleInfo.cap} 连接`
-          : `未安装模块，最高只能 ${moduleInfo.cap} 连接（${moduleInfo.reason || '未检测到 python3'}）`;
+          ? `✓ 模块已装载，最高 ${moduleInfo.cap} 连接，支持断点续传`
+          : `模块未装载，当前单线程下载（${moduleInfo.reason || '未检测到模块'}）`;
         box.style.color = moduleInfo.available ? 'var(--ok, #58d68d)' : 'var(--muted)';
       }
     })
@@ -1024,12 +1024,12 @@ if (__autoTr) __autoTr.addEventListener('change', (e) => {
   });
   $('#dl-conn-save').addEventListener('click', async () => {
     const raw = Number($('#dl-conn').value);
-    const limit = moduleInfo.cap || 8;
+    const limit = moduleInfo.cap || 1;
     const value = Number.isFinite(raw) ? Math.max(1, Math.min(limit, Math.floor(raw))) : limit;
     $('#dl-conn').value = String(value);
     await window.api.settingsSet({ downloadConnections: value });
-    if (!moduleInfo.available && raw > 8) {
-      toast(`没装下载模块，最多 ${limit} 连接`);
+    if (!moduleInfo.available && raw > 1) {
+      toast('模块未装载，当前只能单线程');
       return;
     }
     toast($('#turbo-toggle').checked ? `下载固定 ${value} 连接` : '已保存，开启超高速后才生效');
@@ -1039,7 +1039,7 @@ if (__autoTr) __autoTr.addEventListener('change', (e) => {
     const box = $('#mod-state');
     if (box) box.textContent = '检测中…';
     await renderModuleState();
-    toast(moduleInfo.available ? `模块可用，上限 ${moduleInfo.cap}` : '模块未就绪，上限 8');
+    toast(moduleInfo.available ? `模块可用，上限 ${moduleInfo.cap}` : '模块未装载，单线程下载');
   });
 
   $('#mod-install')?.addEventListener('click', async () => {
@@ -1047,6 +1047,15 @@ if (__autoTr) __autoTr.addEventListener('change', (e) => {
     await window.api.moduleInstall();
     await renderModuleState();
     toast(moduleInfo.available ? `模块已就绪，最高 ${moduleInfo.cap} 连接` : '模块仍不可用，看控制台日志');
+  });
+
+  $('#mod-zip')?.addEventListener('click', async () => {
+    const zipPath = await window.api.modulePickZip();
+    if (!zipPath) return;
+    resetConsole('从压缩包安装下载模块');
+    const r = await window.api.moduleInstallZip(zipPath);
+    await renderModuleState();
+    toast(r && r.available ? `模块已就绪，最高 ${r.cap} 连接` : (r && r.reason) || '安装失败');
   });
   $('#turbo-toggle').addEventListener('change', async (e) => {
     const on = e.target.checked;

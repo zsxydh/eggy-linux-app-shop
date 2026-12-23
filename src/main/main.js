@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, shell, clipboard, protocol, session, Tray, Menu, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, clipboard, protocol, session, Tray, Menu, nativeImage, dialog } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { execFile, spawn } = require('node:child_process');
@@ -410,11 +410,12 @@ ipcMain.handle('sys:ensureDeps', async (event, pkgs) => {
   }
 });
 
-// 下载模块状态：装了就有 256，没装只能 8
+// 下载模块状态：装了就能开多线程，没装只能单线程
 ipcMain.handle('module:status', async () => {
   const info = downloader.refresh(app.getPath('userData'));
   return {
     available: info.available,
+    installed: info.installed,
     cap: info.cap,
     python: info.python,
     script: info.script,
@@ -422,30 +423,65 @@ ipcMain.handle('module:status', async () => {
   };
 });
 
-// 现场装依赖再刷新一次，缺 python3 就在这里补
+// 装模块 = 把随包的 eggy_dl.py 铺到 userData/downloader，顺手补齐 python3
 ipcMain.handle('module:install', async (event) => {
   const log = (text) => {
     if (!event.sender.isDestroyed()) event.sender.send('install:log', String(text));
   };
   try {
     let info = downloader.refresh(app.getPath('userData'));
-    if (!info.available) {
+    if (!info.python) {
       log('› 缺少 python3，开始安装…\n');
       await installer.ensureDeps(['python3'], log);
       info = downloader.refresh(app.getPath('userData'));
     }
+    log('› 释放下载模块脚本…\n');
+    info = downloader.install(app.getPath('userData'));
     if (info.available) log('✓ 下载模块就绪，最高 ' + info.cap + ' 连接\n');
     else log('✗ 模块仍不可用：' + info.reason + '\n');
     return {
       available: info.available,
+      installed: info.installed,
       cap: info.cap,
       python: info.python,
       script: info.script,
       reason: info.reason
     };
   } catch (err) {
-    return { available: false, cap: 8, reason: String((err && err.message) || err) };
+    return { available: false, installed: false, cap: 1, reason: String((err && err.message) || err) };
   }
+});
+
+// 从用户挑的 zip 装模块
+ipcMain.handle('module:pickZip', async () => {
+  const res = await dialog.showOpenDialog({
+    title: '选择下载模块压缩包',
+    filters: [{ name: '下载模块', extensions: ['zip'] }],
+    properties: ['openFile']
+  });
+  if (res.canceled || !res.filePaths.length) return '';
+  return res.filePaths[0];
+});
+
+ipcMain.handle('module:installZip', async (event, zipPath) => {
+  try {
+    const info = downloader.installFromZip(app.getPath('userData'), zipPath);
+    return {
+      available: info.available,
+      installed: info.installed,
+      cap: info.cap,
+      python: info.python,
+      script: info.script,
+      reason: info.reason
+    };
+  } catch (err) {
+    return { available: false, installed: false, cap: 1, reason: String((err && err.message) || err) };
+  }
+});
+
+ipcMain.handle('module:uninstall', async () => {
+  const info = downloader.uninstall(app.getPath('userData'));
+  return { available: info.available, installed: info.installed, cap: info.cap, reason: info.reason };
 });
 
 ipcMain.handle('sys:install', async (event, item) => {
@@ -584,6 +620,9 @@ ipcMain.handle('update:install', async (event, url) => {
     );
     if (r && r.ok) {
       if (!event.sender.isDestroyed()) event.sender.send('install:done', r);
+      // 新包已经落到系统里，直接重启拉起来，省得用户自己关开
+      app.relaunch();
+      setTimeout(() => app.exit(0), 800);
     }
     return r;
   } catch (err) {

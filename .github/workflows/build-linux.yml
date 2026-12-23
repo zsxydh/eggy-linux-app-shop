@@ -41,12 +41,21 @@ jobs:
       - name: 打包 deb
         run: npx electron-builder --linux deb --publish never
 
+      # 下载模块单独打一个 zip，和主包一起挂到同一个 Release
+      - name: 打包下载模块
+        run: |
+          cd downloader
+          zip -r "../dist/eggy-downloader-${GITHUB_REF_NAME#v}.zip" .
+          cd ..
+          ls -lh dist/
+
       - name: 上传构建产物
         uses: actions/upload-artifact@v4
         with:
           name: appdock-linux
           path: |
             dist/*.deb
+            dist/*.zip
 
       - name: 打 tag 时自动发布 Release
         if: startsWith(github.ref, 'refs/tags/')
@@ -54,3 +63,4 @@ jobs:
         with:
           files: |
             dist/*.deb
+            dist/*.zip

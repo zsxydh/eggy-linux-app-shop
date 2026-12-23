@@ -1,241 +1,33 @@
 'use strict';
 
 /**
- * 可选下载模块：一段纯标准库的 Python 分片下载器。
+ * 可选下载模块：Python 分片下载器（downloader/eggy_dl.py）。
  *
- * 内置 fetcher 用 Node 的 undici 打 256 连接时，遇到 CDN 限流或者丢连接，
- * 会让整单失败。这个 Python 版本用线程池 + 独立文件句柄，每片自己重试，
- * 一片挂了不牵连别片，所以上限放到 256。
- *
- * 模块不存在或者系统没有 python3 时，内置引擎最多 8 连接。
+ * 模块独立成一个 zip 挂到每个 Release 上，仓库里也留了一份源文件。
+ * 没装模块时整条链路只用单线程，装了才放开 1–256 连接，
+ * 并额外拿到断点续传和失败区间重分配。
  */
 
 const fs = require('node:fs');
 const path = require('node:path');
+const zlib = require('node:zlib');
 const { spawn, execFileSync } = require('node:child_process');
 
-const SCRIPT = String.raw`#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-"""eggy 多线程分片下载器 - 纯 Python 标准库实现，不依赖任何第三方包。
+const MODULE_DIR_NAME = 'downloader';
+const SCRIPT_NAME = 'eggy_dl.py';
 
-用法：
-  python3 eggy_dl.py --url <URL> --out <FILE> --threads <N>
-
-输出：每行一个 JSON 对象，父进程按行解析。
-  {"t":"size","size":123,"ranges":true}
-  {"t":"prog","got":123,"total":456,"speed":3.2,"parts":256}
-  {"t":"done","got":456,"seconds":3.1}
-  {"t":"err","msg":"..."}
-"""
-
-import argparse
-import json
-import os
-import sys
-import threading
-import time
-import urllib.error
-import urllib.request
-from concurrent.futures import ThreadPoolExecutor
-
-UA = "AppDock/0.5 (+https://github.com/zsxydh/eggy-linux-app-shop)"
-CHUNK_MIN = 256 * 1024
-
-_lock = threading.Lock()
-_got = [0]
-_stop = [False]
-
-
-def emit(kind, **kw):
-    kw["t"] = kind
-    try:
-        sys.stdout.write(json.dumps(kw, ensure_ascii=False) + "\n")
-        sys.stdout.flush()
-    except Exception:
-        pass
-
-
-def request(url, start=None, end=None):
-    headers = {"User-Agent": UA, "Accept": "*/*", "Accept-Encoding": "identity"}
-    if start is not None:
-        headers["Range"] = "bytes=%d-%d" % (start, end)
-    return urllib.request.Request(url, headers=headers)
-
-
-def probe(url):
-    size = 0
-    ranges = False
-    final = url
-    try:
-        with urllib.request.urlopen(request(url), timeout=30) as r:
-            final = r.geturl()
-            raw = r.headers.get("Content-Length")
-            size = int(raw) if raw else 0
-            ranges = (r.headers.get("Accept-Ranges", "").lower() == "bytes")
-    except Exception:
-        pass
-
-    if not size:
-        try:
-            req = urllib.request.Request(
-                url, headers={"User-Agent": UA, "Range": "bytes=0-0"}
-            )
-            with urllib.request.urlopen(req, timeout=30) as r:
-                cr = r.headers.get("Content-Range", "")
-                if "/" in cr:
-                    tail = cr.rsplit("/", 1)[-1].strip()
-                    if tail.isdigit():
-                        size = int(tail)
-                        ranges = True
-        except Exception:
-            pass
-    return final, size, ranges
-
-
-def pull(url, fh, start, end, attempts=8):
-    pos = start
-    tries = 0
-    while pos <= end and not _stop[0]:
-        tries += 1
-        if tries > attempts:
-            raise RuntimeError("分片 %d-%d 重试 %d 次仍失败" % (start, end, attempts))
-        try:
-            with urllib.request.urlopen(request(url, pos, end), timeout=60) as r:
-                if r.status not in (200, 206):
-                    raise RuntimeError("HTTP %d" % r.status)
-                cr = r.headers.get("Content-Range")
-                if cr and "bytes " in cr:
-                    head = cr.split(" ", 1)[1].split("/", 1)[0]
-                    if "-" in head:
-                        real_start = int(head.split("-")[0])
-                        if real_start != pos:
-                            raise RuntimeError("RANGE_MISMATCH")
-                while pos <= end and not _stop[0]:
-                    buf = r.read(65536)
-                    if not buf:
-                        break
-                    if pos + len(buf) - 1 > end:
-                        buf = buf[: end - pos + 1]
-                    fh.seek(pos)
-                    fh.write(buf)
-                    fh.flush()
-                    pos += len(buf)
-                    with _lock:
-                        _got[0] += len(buf)
-                tries = 0
-        except Exception as exc:
-            if _stop[0]:
-                return
-            delay = min(1.2 * tries, 5.0)
-            emit("retry", part=[start, end], at=pos, err=str(exc), wait=delay)
-            time.sleep(delay)
-
-
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--url", required=True)
-    ap.add_argument("--out", required=True)
-    ap.add_argument("--threads", type=int, default=8)
-    args = ap.parse_args()
-
-    url, size, ranges = probe(args.url)
-    emit("size", size=size, ranges=ranges)
-
-    part_file = args.out + ".part"
-    if size and ranges:
-        threads = max(1, min(args.threads, 256))
-        per = size // threads
-        if per < CHUNK_MIN:
-            threads = max(1, size // CHUNK_MIN)
-        parts = []
-        for i in range(threads):
-            start = i * (size // threads)
-            end = (size - 1) if i == threads - 1 else (start + (size // threads) - 1)
-            parts.append((start, end))
-    else:
-        parts = [(0, -1)]
-
-    emit("size", size=size, ranges=ranges, parts=len(parts))
-
-    started = time.time()
-    done = threading.Event()
-
-    def ticker():
-        last_got = 0
-        last_t = time.time()
-        while not done.wait(0.5):
-            with _lock:
-                g = _got[0]
-            now = time.time()
-            speed = (g - last_got) / 1048576.0 / max(0.001, now - last_t)
-            last_got, last_t = g, now
-            emit("prog", got=g, total=size, speed=round(max(0.0, speed), 2), parts=len(parts))
-
-    th = threading.Thread(target=ticker, daemon=True)
-    th.start()
-
-    fh = open(part_file, "wb")
-    if size:
-        fh.truncate(size)
-    fh.close()
-
-    fh = open(part_file, "r+b")
-
-    def worker(seg):
-        try:
-            pull(url, fh, seg[0], seg[1] if seg[1] >= 0 else (size - 1 if size else 0))
-        except Exception as exc:
-            emit("err", msg=str(exc))
-            _stop[0] = True
-
-    try:
-        with ThreadPoolExecutor(max_workers=len(parts)) as pool:
-            list(pool.map(worker, parts))
-    finally:
-        done.set()
-        time.sleep(0.6)
-        fh.close()
-
-    if _stop[0]:
-        emit("err", msg="下载中止")
-        sys.exit(2)
-
-    with _lock:
-        g = _got[0]
-    if size and g != size:
-        emit("err", msg="大小不符 %d/%d" % (g, size))
-        sys.exit(3)
-
-    try:
-        if os.path.exists(args.out):
-            os.remove(args.out)
-        os.rename(part_file, args.out)
-    except Exception as exc:
-        emit("err", msg="落盘失败 %s" % exc)
-        sys.exit(4)
-
-    emit("done", got=g, seconds=round(time.time() - started, 2))
-    sys.exit(0)
-
-
-if __name__ == "__main__":
-    main()
-`;
-
-function scriptPath(userDataDir) {
-  const dir = path.join(userDataDir, 'module');
-  try {
-    fs.mkdirSync(dir, { recursive: true });
-  } catch (_) {}
-  const p = path.join(dir, 'eggy_dl.py');
-  try {
-    const cur = fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : '';
-    if (cur !== SCRIPT) fs.writeFileSync(p, SCRIPT, 'utf8');
-  } catch (_) {}
-  return p;
+// asar 内随包分发的那一份
+function bundledScript() {
+  return path.join(__dirname, '..', '..', 'downloader', SCRIPT_NAME);
 }
 
-let cached = null;
+function moduleDir(userDataDir) {
+  return path.join(userDataDir, MODULE_DIR_NAME);
+}
+
+function installedScript(userDataDir) {
+  return path.join(moduleDir(userDataDir), SCRIPT_NAME);
+}
 
 function findPython() {
   for (const bin of ['python3', 'python']) {
@@ -250,23 +42,31 @@ function findPython() {
   return '';
 }
 
+let cached = null;
+
 /**
  * @param {string} userDataDir
- * @returns {{available:boolean, python:string, script:string, cap:number, reason:string}}
+ * @returns {{available:boolean, python:string, script:string, cap:number, reason:string, installed:boolean}}
  */
 function status(userDataDir) {
-  if (cached && cached.userDataDir === userDataDir) return cached.info;
+  if (cached && cached.dir === userDataDir) return cached.info;
   const python = process.platform === 'linux' ? findPython() : '';
-  const script = userDataDir ? scriptPath(userDataDir) : '';
+  const script = userDataDir ? installedScript(userDataDir) : '';
+  const installed = Boolean(script && fs.existsSync(script));
+  const available = Boolean(python && installed);
+  let reason = '';
+  if (!python) reason = '缺少 python3';
+  else if (!installed) reason = '模块未安装';
+
   const info = {
-    userDataDir,
-    available: Boolean(python),
+    available,
+    installed,
     python,
     script,
-    cap: python ? 256 : 8,
-    reason: python ? '' : '缺少 python3'
+    cap: available ? 256 : 1,
+    reason
   };
-  cached = { userDataDir, info };
+  cached = { dir: userDataDir, info };
   return info;
 }
 
@@ -276,7 +76,66 @@ function refresh(userDataDir) {
 }
 
 /**
- * 用 Python 模块下载，onProgress 回调格式与 fetcher 一致。
+ * 把随包分发的脚本铺到 userData/downloader 下，等于「安装模块」。
+ * 目标目录可写就够了，不需要 root。
+ */
+function install(userDataDir) {
+  const src = bundledScript();
+  if (!fs.existsSync(src)) throw new Error('包里缺少 downloader/eggy_dl.py');
+  const dir = moduleDir(userDataDir);
+  fs.mkdirSync(dir, { recursive: true });
+  const dest = installedScript(userDataDir);
+  fs.copyFileSync(src, dest);
+  fs.chmodSync(dest, 0o755);
+  return refresh(userDataDir);
+}
+
+/** 从用户选的 zip 里解出脚本，同名覆盖 */
+function installFromZip(userDataDir, zipPath) {
+  const buf = fs.readFileSync(zipPath);
+  const target = extractFile(buf, SCRIPT_NAME);
+  if (!target) throw new Error('zip 里没找到 ' + SCRIPT_NAME);
+  const dir = moduleDir(userDataDir);
+  fs.mkdirSync(dir, { recursive: true });
+  const dest = installedScript(userDataDir);
+  fs.writeFileSync(dest, target);
+  fs.chmodSync(dest, 0o755);
+  return refresh(userDataDir);
+}
+
+/** 极简 zip 解压：只取单文件，够用就行，不引第三方库 */
+function extractFile(buf, name) {
+  let off = 0;
+  while (off + 30 <= buf.length) {
+    if (buf.readUInt32LE(off) !== 0x04034b50) break;
+    const method = buf.readUInt16LE(off + 8);
+    const compSize = buf.readUInt32LE(off + 18);
+    const nameLen = buf.readUInt16LE(off + 26);
+    const extraLen = buf.readUInt16LE(off + 28);
+    const fname = buf.slice(off + 30, off + 30 + nameLen).toString('utf8');
+    const dataStart = off + 30 + nameLen + extraLen;
+    const data = buf.slice(dataStart, dataStart + compSize);
+    if (path.basename(fname) === name) {
+      if (method === 0) return data;
+      if (method === 8) return zlib.inflateRawSync(data);
+      throw new Error('不支持的压缩方式 ' + method);
+    }
+    off = dataStart + compSize;
+    if (!compSize) break;
+  }
+  return null;
+}
+
+function uninstall(userDataDir) {
+  const dir = moduleDir(userDataDir);
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+  } catch (_) {}
+  return refresh(userDataDir);
+}
+
+/**
+ * 用 Python 模块下载，onProgress 回调格式与内置引擎一致。
  */
 function download(url, dest, opts = {}) {
   const { threads = 8, onProgress, signal, userDataDir } = opts;
@@ -289,20 +148,25 @@ function download(url, dest, opts = {}) {
     const args = [info.script, '--url', url, '--out', dest, '--threads', String(threads)];
     let child;
     try {
-      child = spawn(info.python, args, { env: { ...process.env, PYTHONUNBUFFERED: '1', LC_ALL: 'C.UTF-8' } });
+      child = spawn(info.python, args, {
+        env: { ...process.env, PYTHONUNBUFFERED: '1', LC_ALL: 'C.UTF-8' }
+      });
     } catch (e) {
       reject(e);
       return;
     }
 
     let buf = '';
-    let lastParts = threads;
+    let parts = threads;
     let total = 0;
     let got = 0;
+    let splitCount = 0;
     let failed = '';
 
     const onAbort = () => {
-      try { child.kill('SIGTERM'); } catch (_) {}
+      try {
+        child.kill('SIGTERM');
+      } catch (_) {}
     };
     if (signal) {
       if (signal.aborted) onAbort();
@@ -317,15 +181,27 @@ function download(url, dest, opts = {}) {
         buf = buf.slice(idx + 1);
         if (!line) continue;
         let evt;
-        try { evt = JSON.parse(line); } catch (_) { continue; }
+        try {
+          evt = JSON.parse(line);
+        } catch (_) {
+          continue;
+        }
         if (evt.t === 'size') {
           total = evt.size || 0;
-          if (evt.parts) lastParts = evt.parts;
+          if (evt.threads) parts = evt.threads;
+          if (onProgress && evt.resume) onProgress({ got: 0, total, speed: 0, parts, resume: true });
         } else if (evt.t === 'prog') {
           got = evt.got || 0;
           total = evt.total || total;
-          lastParts = evt.parts || lastParts;
-          if (onProgress) onProgress({ got, total, speed: Math.max(0, evt.speed || 0), parts: lastParts });
+          parts = evt.parts || parts;
+          if (onProgress) {
+            onProgress({ got, total, speed: Math.max(0, evt.speed || 0), parts });
+          }
+        } else if (evt.t === 'split') {
+          splitCount += 1;
+          if (onProgress) {
+            onProgress({ got, total, speed: 0, parts, split: splitCount });
+          }
         } else if (evt.t === 'err') {
           failed = evt.msg || '下载出错';
         }
@@ -341,13 +217,22 @@ function download(url, dest, opts = {}) {
     child.on('close', (code) => {
       if (signal) signal.removeEventListener('abort', onAbort);
       if (code === 0) {
-        if (onProgress) onProgress({ got, total: total || got, speed: 0, parts: lastParts, done: true });
-        resolve({ bytes: got || total, parts: lastParts, engine: 'python' });
+        if (onProgress) onProgress({ got, total: total || got, speed: 0, parts, done: true });
+        resolve({ bytes: got || total, parts, engine: 'python', splits: splitCount });
       } else {
-        reject(new Error(failed || ('下载模块退出码 ' + code)));
+        reject(new Error(failed || '下载模块退出码 ' + code));
       }
     });
   });
 }
 
-module.exports = { status, refresh, download, scriptPath };
+module.exports = {
+  status,
+  refresh,
+  install,
+  installFromZip,
+  uninstall,
+  download,
+  moduleDir,
+  installedScript
+};
