@@ -1,4 +1,4 @@
-'use strict';
+﻿'use strict';
 
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
@@ -54,6 +54,56 @@ async function detectTools() {
   const has = async (bin) => (await sh('which', [bin])).code === 0;
   const [apt, snap, pkexec] = await Promise.all([has('apt-get'), has('snap'), has('pkexec')]);
   return { linux: true, apt, snap, pkexec };
+}
+
+/* ---------------- 依赖自检 ---------------- */
+
+const BIN_TO_PKG = {
+  gpg: 'gnupg',
+  lsb_release: 'lsb-release',
+  'apt-get': 'apt',
+  pkexec: 'policykit-1',
+  dpkg: 'dpkg',
+  curl: 'curl',
+  wget: 'wget',
+  unzip: 'unzip',
+  tar: 'tar',
+  git: 'git'
+};
+
+async function checkEnv() {
+  if (!isLinux) return { ok: false, error: '仅 Linux 可用' };
+  const bins = Object.keys(BIN_TO_PKG);
+  const missing = [];
+  for (const b of bins) {
+    const r = await sh('which', [b], () => {});
+    if (r.code !== 0) missing.push(b);
+  }
+  return {
+    ok: true,
+    missing,
+    packages: missing.map((b) => BIN_TO_PKG[b]).filter(Boolean)
+  };
+}
+
+// 缺什么装什么，装完再让调用方继续
+async function ensureDeps(pkgs, log = () => {}) {
+  const want = Array.from(new Set((Array.isArray(pkgs) ? pkgs : []).filter(Boolean)));
+  if (!want.length) return { ok: true, installed: [] };
+  if (!isLinux) return { ok: false, error: '仅 Linux 可用' };
+  log('› 补装依赖：' + want.join(' ') + '\n');
+  let res = await sh('pkexec', ['apt-get', 'install', '-y', ...want], log);
+  if (res.code !== 0) {
+    log('› 先刷新软件源再试一次\n');
+    await sh('pkexec', ['apt-get', 'update'], log);
+    res = await sh('pkexec', ['apt-get', 'install', '-y', ...want], log);
+  }
+  if (res.code === 0) return { ok: true, installed: want };
+  return {
+    ok: false,
+    error: '依赖安装失败：' + want.join(' '),
+    hint: '可手动执行 sudo apt install ' + want.join(' ')
+  };
 }
 
 function listAppImages() {
@@ -252,6 +302,18 @@ async function installDeb(item, log, connections = 0, signal) {
     if (m) depends = m[1].trim();
   } catch (_) {}
 
+  // 包声明了什么就先装什么，装不上的留给后面 dpkg 兜底
+  if (depends) {
+    const names = depends
+      .split(',')
+      .map((s) => s.trim().split(/\s*[|(]/)[0].trim().replace(/:any$/, ''))
+      .filter((n) => n && !n.startsWith('${'));
+    if (names.length) {
+      log('› 包声明依赖：' + names.join(' ') + '，先尝试补装\n');
+      await sh('pkexec', ['apt-get', 'install', '-y', ...names], log);
+    }
+  }
+
   log('› 安装中，会弹出授权窗口\n');
 
   // apt 能顺带解决依赖，失败再退回 dpkg
@@ -418,4 +480,4 @@ function cancel() {
   return false;
 }
 
-module.exports = { probe, detectTools, install, uninstall, listUpdates, updatePackages, cancel };
+module.exports = { probe, detectTools, checkEnv, ensureDeps, install, uninstall, listUpdates, updatePackages, cancel };
