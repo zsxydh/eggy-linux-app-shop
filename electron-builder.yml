@@ -12,7 +12,8 @@ files:
   - package.json
 
 asar: true
-compression: maximum
+# maximum 会把 292MB 全量重压，构建多花好几分钟；normal 出来的包只大一点点
+compression: normal
 npmRebuild: false
 asarUnpack:
   - '**/node_modules/onnxruntime-node/**/*'

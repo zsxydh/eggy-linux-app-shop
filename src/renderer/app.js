@@ -1225,6 +1225,8 @@ if (__autoTr) __autoTr.addEventListener('change', (e) => {
       if (!updDeb) return;
       updInstall.disabled = true;
       updInstall.textContent = '安装中…';
+      // 更新也是安装，一样要开命令窗实时看进度
+      resetConsole('一键更新商店自身');
       const r = await window.api.installUpdate(updDeb);
       updInstall.disabled = false;
       updInstall.textContent = '一键更新';

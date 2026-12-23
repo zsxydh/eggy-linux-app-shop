@@ -17,9 +17,23 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
+          cache: npm
+
+      # Electron 二进制和 electron-builder 的缓存留在 runner 里，键只跟 lock 文件走，
+      # 版本号变了也照样复用，不用每次重新下框架。
+      - name: 缓存 Electron 运行时
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/electron
+            ~/.cache/electron-builder
+            ~/.npm/_cacache
+          key: ${{ runner.os }}-electron-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-electron-
 
       - name: 安装依赖
-        run: npm install
+        run: npm install --prefer-offline --no-audit --no-fund
 
       - name: 校验数据
         run: npm run verify:data
