@@ -480,4 +480,15 @@ function cancel() {
   return false;
 }
 
-module.exports = { probe, detectTools, checkEnv, ensureDeps, install, uninstall, listUpdates, updatePackages, cancel };
+module.exports = {
+  probe,
+  detectTools,
+  checkEnv,
+  ensureDeps,
+  install,
+  installDeb,
+  uninstall,
+  listUpdates,
+  updatePackages,
+  cancel
+};

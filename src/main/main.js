@@ -222,6 +222,11 @@ function ensureDesktopShortcut() {
 }
 
 app.whenReady().then(() => {
+  // 启动先自检关键导出，别等到用户点按钮才发现某个函数没挂上
+  const need = ['probe', 'detectTools', 'checkEnv', 'ensureDeps', 'install', 'installDeb', 'uninstall', 'listUpdates', 'updatePackages', 'cancel'];
+  const miss = need.filter((k) => typeof installer[k] !== 'function');
+  if (miss.length) console.error('[appdock] installer 缺少导出：' + miss.join(', '));
+
   const settings = readSettings();
   translate.init(app.getPath('userData'));
   applyProxy(settings);
