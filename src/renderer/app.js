@@ -663,14 +663,11 @@ function openDrawer(app) {
 
   actions.append(btnInstall, btnCopy, btnSite);
 
-  const consoleBox = el('pre', 'console');
-  consoleBox.id = 'd-console';
-
   body.append(dh, longWrap);
   if (tags.childElementCount) body.append(tags);
   body.append(meta);
   if (app.note) body.append(el('div', 'd-note', app.note));
-  body.append(actions, consoleBox);
+  body.append(actions);
 
   $('#drawer').classList.add('show');
   $('#drawer').setAttribute('aria-hidden', 'false');
@@ -692,10 +689,24 @@ function closeDrawer() {
 
 function pushLog(text) {
   const box = $('#d-console');
-  if (!box) return;
-  box.classList.add('show');
+  const dock = $('#console-dock');
+  if (!box || !dock) return;
+  dock.classList.add('show');
+  dock.classList.remove('min');
   box.textContent += text.endsWith('\n') ? text : `${text}\n`;
   box.scrollTop = box.scrollHeight;
+}
+
+// 任何长操作开始前先清屏，标题写清楚在干什么
+function resetConsole(title) {
+  const box = $('#d-console');
+  const dock = $('#console-dock');
+  if (!box || !dock) return;
+  box.textContent = '';
+  const t = $('#cd-title');
+  if (t) t.textContent = title || '控制台';
+  dock.classList.add('show');
+  dock.classList.remove('min');
 }
 
 async function startInstall(app, btn) {
@@ -704,9 +715,7 @@ async function startInstall(app, btn) {
   btn.disabled = true;
   btn.textContent = '安装中…';
 
-  const box = $('#d-console');
-  box.textContent = '';
-  box.classList.add('show');
+  resetConsole('正在安装 ' + app.name);
   pushLog(`准备安装 ${app.name}\n`);
 
   await window.api.install(app);
@@ -1038,6 +1047,7 @@ if (__autoTr) __autoTr.addEventListener('change', (e) => {
     const r0 = await window.api.checkEnv();
     const pkgs = (r0 && r0.packages) || [];
     if (!pkgs.length) return;
+    resetConsole('补装依赖 ' + pkgs.join(' '));
     envOut.textContent = '正在补装：' + pkgs.join(' ') + ' …（会弹授权窗口）';
     const r = await window.api.ensureDeps(pkgs);
     envOut.textContent = r && r.ok ? '已装好：' + pkgs.join(' ') : ((r && (r.error || r.hint)) || '补装失败');
@@ -1051,26 +1061,23 @@ if (__autoTr) __autoTr.addEventListener('change', (e) => {
   };
 
   $('#warp-install').addEventListener('click', async () => {
-    warpOut.textContent = '开始安装 Cloudflare WARP，弹出授权框后请输入管理员密码…';
-    warpShow(await window.api.warpInstall());
+    resetConsole('安装 Cloudflare WARP');
+    pushLog('开始安装 Cloudflare WARP，弹出授权框后请输入管理员密码…\n');
+    const res = await window.api.warpInstall();
+    warpShow(res);
+    pushLog(res && res.ok ? '\n✓ WARP 安装完成\n' : `\n✗ ${(res && res.out) || '安装失败'}\n`);
   });
 
-  $('#warp-status').addEventListener('click', async () => {
-    warpOut.textContent = '查询中…';
-    warpShow(await window.api.warpRun('status'));
-  });
-  $('#warp-register').addEventListener('click', async () => {
-    warpOut.textContent = '注册中…';
-    warpShow(await window.api.warpRun('registration new'));
-  });
-  $('#warp-connect').addEventListener('click', async () => {
-    warpOut.textContent = '连接中…';
-    warpShow(await window.api.warpRun('connect'));
-  });
-  $('#warp-disconnect').addEventListener('click', async () => {
-    warpOut.textContent = '断开中…';
-    warpShow(await window.api.warpRun('disconnect'));
-  });
+  const warpRun = async (cmd, title) => {
+    resetConsole(title || ('warp-cli ' + cmd));
+    const res = await window.api.warpRun(cmd);
+    warpShow(res);
+  };
+
+  $('#warp-status').addEventListener('click', () => warpRun('status', '查询 WARP 状态'));
+  $('#warp-register').addEventListener('click', () => warpRun('registration new', '注册 WARP 设备'));
+  $('#warp-connect').addEventListener('click', () => warpRun('connect', '连接 WARP'));
+  $('#warp-disconnect').addEventListener('click', () => warpRun('disconnect', '断开 WARP'));
   $('#src-test-all')?.addEventListener('click', () => {});
 
   function themeIcon(next) {
@@ -1122,6 +1129,19 @@ if (__autoTr) __autoTr.addEventListener('change', (e) => {
 
   window.api.onInstallLog((text) => pushLog(text));
   window.api.onInstallDone((result) => afterInstall(result));
+
+  $('#cd-clear')?.addEventListener('click', () => {
+    const box = $('#d-console');
+    if (box) box.textContent = '';
+  });
+  $('#cd-copy')?.addEventListener('click', () => {
+    const box = $('#d-console');
+    window.api.copy(box ? box.textContent : '');
+    toast('日志已复制');
+  });
+  $('#cd-hide')?.addEventListener('click', () => {
+    $('#console-dock')?.classList.toggle('min');
+  });
 
   $('#btn-sync').addEventListener('click', runSync);
 

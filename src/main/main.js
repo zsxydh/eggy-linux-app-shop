@@ -3,7 +3,7 @@
 const { app, BrowserWindow, ipcMain, shell, clipboard, protocol, session, Tray, Menu, nativeImage } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
-const { execFile } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
 const installer = require('./installer');
 const { IndexStore } = require('./indexStore');
 const translate = require('./translate');
@@ -651,16 +651,35 @@ ipcMain.handle('warp:install', async (event) => {
   return r;
 });
 
-ipcMain.handle('warp:run', async (_e, cmd) => {
+ipcMain.handle('warp:run', async (event, cmd) => {
   const c = String(cmd || '').trim();
-  if (!WARP_ALLOWED.has(c)) return { ok: false, out: '涓嶅厑璁哥殑鍛戒护' };
+  if (!WARP_ALLOWED.has(c)) return { ok: false, out: '不允许的命令' };
   const args = c.split(/\s+/);
-  return new Promise((resolve) => {
-    execFile('warp-cli', args, { timeout: 20000 }, (err, stdout, stderr) => {
-      const out = String(stdout || '').trim() || String(stderr || '').trim();
-      if (err && !out) return resolve({ ok: false, out: err.message });
-      resolve({ ok: !err, out });
-    });
+  // 非 TTY 环境必须显式同意条款，否则 warp-cli 直接拒绝
+  if (c === 'registration new' && !args.includes('--accept-tos')) args.push('--accept-tos');
+
+  const log = (t) => {
+    if (event && event.sender && !event.sender.isDestroyed()) event.sender.send('install:log', String(t));
+  };
+  log(`$ warp-cli ${args.join(' ')}\n`);
+
+  return await new Promise((resolve) => {
+    let out = '';
+    let child;
+    try {
+      child = spawn('warp-cli', args, { env: { ...process.env, LC_ALL: 'C.UTF-8' } });
+    } catch (err) {
+      return resolve({ ok: false, out: String((err && err.message) || err) });
+    }
+    const push = (buf) => {
+      const s = buf.toString();
+      out += s;
+      log(s);
+    };
+    child.stdout.on('data', push);
+    child.stderr.on('data', push);
+    child.on('error', (err) => resolve({ ok: false, out: out || String(err.message) }));
+    child.on('close', (code) => resolve({ ok: code === 0, out: out.trim() || '无输出' }));
   });
 });
 

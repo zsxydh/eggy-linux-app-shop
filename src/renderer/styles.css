@@ -773,6 +773,92 @@ input {
   filter: none;
 }
 
+/* ---------------- 全局控制台 ---------------- */
+
+.console-dock {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  z-index: 260;
+  display: none;
+  flex-direction: column;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: rgba(9, 11, 16, 0.96);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+  backdrop-filter: blur(18px);
+}
+
+.console-dock.show {
+  display: flex;
+  animation: cdIn 0.18s ease;
+}
+
+.console-dock.min .cd-body {
+  display: none;
+}
+
+@keyframes cdIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.cd-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px 7px 12px;
+  border-bottom: 1px solid var(--line-soft);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.cd-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #3ddc84;
+  box-shadow: 0 0 8px rgba(61, 220, 132, 0.7);
+}
+
+.cd-title {
+  font-size: 11.5px;
+  color: #9fb0c6;
+  letter-spacing: 0.4px;
+}
+
+.cd-spacer { flex: 1; }
+
+.cd-btn {
+  border: 0;
+  background: transparent;
+  color: #8b9bb0;
+  font-size: 11.5px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.cd-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #dbe6f4;
+}
+
+.cd-body {
+  margin: 0;
+  padding: 10px 13px 12px;
+  max-height: 34vh;
+  overflow-y: auto;
+  color: #b6c2d4;
+  font-family: 'JetBrains Mono', 'Cascadia Mono', Consolas, 'Noto Sans Mono', monospace;
+  font-size: 11.5px;
+  line-height: 1.62;
+  white-space: pre-wrap;
+  word-break: break-all;
+  scrollbar-width: thin;
+}
+
 .console {
   display: none;
   margin-top: 4px;
