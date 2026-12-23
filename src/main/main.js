@@ -1,12 +1,13 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, shell, clipboard, protocol, session } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, clipboard, protocol, session, Tray, Menu, nativeImage } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { execFile } = require('node:child_process');
 const installer = require('./installer');
 const { IndexStore } = require('./indexStore');
 const translate = require('./translate');
+const background = require('./background');
 
 const DATA_FILE = path.join(__dirname, '..', 'data', 'apps.json');
 
@@ -20,12 +21,23 @@ let catalog = null;
 
 const settingsPath = () => path.join(app.getPath('userData'), 'settings.json');
 
+const SETTINGS_DEFAULTS = {
+  turbo: true,
+  downloadConnections: 256,
+  trayResident: true,
+  notifyUpdates: true,
+  autoUpdateApps: false,
+  autoUpdateSelf: false
+};
+
 function readSettings() {
+  let saved = {};
   try {
-    return JSON.parse(fs.readFileSync(settingsPath(), 'utf8'));
+    saved = JSON.parse(fs.readFileSync(settingsPath(), 'utf8')) || {};
   } catch (_) {
-    return {};
+    saved = {};
   }
+  return { ...SETTINGS_DEFAULTS, ...saved };
 }
 
 function writeSettings(patch) {
@@ -92,7 +104,7 @@ function createWindow() {
           if (process.argv.includes('--shot-en')) {
             await win.webContents.executeJavaScript(`(() => {
               const c = [...document.querySelectorAll('.cat')].find((x) =>
-                x.textContent.includes('Flathub')
+                x.textContent.includes('开发')
               );
               if (c) c.click();
             })()`);
@@ -107,8 +119,7 @@ function createWindow() {
             await sleep(900);
           }
           if (withSpeed) {
-            await win.webContents.executeJavaScript("document.getElementById('src-test-all')?.click()");
-            await sleep(50000);
+            await sleep(2000);
           }
           if (withTurbo) {
             // only touch UI state, never the saved config
@@ -158,6 +169,15 @@ function createWindow() {
     if (!url.startsWith('file://')) {
       e.preventDefault();
       if (/^https?:/i.test(url)) shell.openExternal(url);
+    }
+  });
+
+  // 驻留后台时点关闭只收进托盘，不真退出；真想退出用托盘菜单
+  win.on('close', (e) => {
+    const s = readSettings();
+    if (s.trayResident && tray && !app.isQuitting && !shotMode) {
+      e.preventDefault();
+      win.hide();
     }
   });
 
@@ -249,13 +269,87 @@ app.whenReady().then(() => {
 
   ensureDesktopShortcut();
   createWindow();
+  createTray();
+  background.start({
+    getSettings: readSettings,
+    isLinux: () => process.platform === 'linux',
+    checkSelf: () => checkSelfUpdate(),
+    checkApps: () => installer.listUpdates(catalog ? catalog.list() : []),
+    applySelf: (deb) =>
+      installer.installDeb(
+        { name: 'eggy 应用商店', install: { deb: 'appdock-update', url: deb } },
+        () => {},
+        downloadConnections()
+      ),
+    applyApps: (ids) => installer.updatePackages(ids, () => {}, catalog ? catalog.list() : []),
+    focus: () => {
+      if (!win || win.isDestroyed()) createWindow();
+      else {
+        win.show();
+        win.focus();
+      }
+    },
+    onPush: (payload) => {
+      if (win && !win.isDestroyed()) win.webContents.send('updates:push', payload);
+    }
+  });
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
 });
 
+let tray = null;
+function createTray() {
+  if (tray) return;
+  try {
+    const iconPath = path.join(__dirname, '..', '..', 'build', 'icon.png');
+    let img = nativeImage.createFromPath(iconPath);
+    if (img.isEmpty()) return;
+    img = img.resize({ width: 22, height: 22 });
+    tray = new Tray(img);
+    tray.setToolTip('eggy 应用商店');
+    tray.setContextMenu(
+      Menu.buildFromTemplate([
+        {
+          label: '打开 eggy 应用商店',
+          click: () => {
+            if (!win || win.isDestroyed()) createWindow();
+            else {
+              win.show();
+              win.focus();
+            }
+          }
+        },
+        {
+          label: '立即检查更新',
+          click: () => background.tick(true)
+        },
+        { type: 'separator' },
+        {
+          label: '退出',
+          click: () => {
+            app.isQuitting = true;
+            app.quit();
+          }
+        }
+      ])
+    );
+    tray.on('click', () => {
+      if (!win || win.isDestroyed()) return createWindow();
+      if (win.isVisible()) win.hide();
+      else {
+        win.show();
+        win.focus();
+      }
+    });
+  } catch (_) {
+    tray = null;
+  }
+}
+
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
+  const s = readSettings();
+  if (process.platform !== 'darwin' && !(s.trayResident && tray)) app.quit();
 });
 
 /* ---------------- 绐楀彛鎺у埗 ---------------- */
@@ -299,12 +393,7 @@ ipcMain.handle('sys:install', async (event, item) => {
     if (!event.sender.isDestroyed()) event.sender.send('install:log', String(text));
   };
   try {
-    const settings = readSettings();
-    const turbo = Boolean(settings.turbo);
-    const want = Math.floor(Number(settings.downloadConnections) || 0);
-    // 超高模式按用户分配的线程数走，1–256；关掉就按文件大小自适应
-    const connections = turbo ? Math.max(1, Math.min(256, want || 128)) : 0;
-    const result = await installer.install(item, { log, connections });
+    const result = await installer.install(item, { log, connections: downloadConnections() });
     if (!event.sender.isDestroyed()) event.sender.send('install:done', result);
     return result;
   } catch (err) {
@@ -342,19 +431,6 @@ ipcMain.handle('sys:uninstall', async (event, item) => {
   }
 });
 
-/* ---------------- Flathub 婧?---------------- */
-
-ipcMain.handle('flatpak:remotes', async () => installer.listRemotes());
-
-ipcMain.handle('flatpak:set-remote', async (event, url) => {
-  const log = (text) => {
-    if (!event.sender.isDestroyed()) event.sender.send('install:log', String(text));
-  };
-  return installer.setRemoteUrl(url, log);
-});
-
-ipcMain.handle('net:probe', async (_e, url) => installer.probeRepo(url));
-
 /* ---------------- 聚合索引 ---------------- */
 
 ipcMain.handle('catalog:status', () => (catalog ? catalog.status() : null));
@@ -388,7 +464,7 @@ function cmpVer(a, b) {
   return 0;
 }
 
-ipcMain.handle('update:check', async () => {
+async function checkSelfUpdate() {
   const cur = app.getVersion();
   const repo = 'zsxydh/eggy-linux-app-shop';
   try {
@@ -402,7 +478,6 @@ ipcMain.handle('update:check', async () => {
     const rel = await res.json();
     const latest = String(rel.tag_name || '').replace(/^v/i, '');
     const newer = cmpVer(latest, cur) > 0;
-    // 优先拿 .deb 资产，方便一键下载安装
     let deb = '';
     for (const a of Array.isArray(rel.assets) ? rel.assets : []) {
       if (/\.deb$/i.test(String(a.name || ''))) {
@@ -422,7 +497,16 @@ ipcMain.handle('update:check', async () => {
   } catch (e) {
     return { ok: false, current: cur, error: String((e && e.message) || e) };
   }
-});
+}
+
+// 统一按超高速设置的线程数走，更新和安装一个速度
+function downloadConnections() {
+  const s = readSettings();
+  if (!s.turbo) return 0;
+  return Math.max(1, Math.min(256, Math.floor(Number(s.downloadConnections) || 0) || 128));
+}
+
+ipcMain.handle('update:check', async () => checkSelfUpdate());
 
 // 下载新版 deb 并交给系统安装器，走的是和装应用同一条链路
 ipcMain.handle('update:install', async (event, url) => {
@@ -435,7 +519,7 @@ ipcMain.handle('update:install', async (event, url) => {
     const r = await installer.installDeb(
       { name: 'eggy 应用商店', install: { deb: 'appdock-update', url: target } },
       log,
-      8
+      downloadConnections()
     );
     if (r && r.ok) {
       if (!event.sender.isDestroyed()) event.sender.send('install:done', r);

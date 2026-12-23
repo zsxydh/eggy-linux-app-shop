@@ -12,47 +12,16 @@ const state = {
   cat: 'all',
   q: '',
   favs: new Set(),
-  installed: { flatpak: [], deb: [], appimage: [] },
+  installed: { deb: [], appimage: [] },
   tools: null,
   platform: 'linux',
   current: null,
   busy: false,
-  pick: 'official',
-  probes: {},
-  remote: null,
   catalog: { total: 0, synced: 0 },
   syncRunning: false
 };
 
 const $ = (sel) => document.querySelector(sel);
-
-/* 内置下载源：URL 都实测过，能返回 flatpak 仓库的 config */
-const SOURCES = [
-  {
-    id: 'official',
-    name: 'Flathub 官方',
-    url: 'https://dl.flathub.org/repo/',
-    note: '全球 CDN，国内时快时慢'
-  },
-  {
-    id: 'sjtu',
-    name: '上海交大镜像',
-    url: 'https://mirror.sjtu.edu.cn/flathub',
-    note: '国内直连，推荐'
-  },
-  {
-    id: 'sjtug',
-    name: '上海交大 SJTUG',
-    url: 'https://mirrors.sjtug.sjtu.edu.cn/flathub',
-    note: '社团镜像站，备用线路'
-  },
-  {
-    id: 'custom',
-    name: '自定义地址',
-    url: '',
-    note: '任意 flatpak 仓库根地址'
-  }
-];
 
 /* ---------------- 小工具 ---------------- */
 
@@ -132,7 +101,6 @@ function toast(text) {
 function methodsOf(app) {
   const list = [];
   if (app.install.deb) list.push('deb');
-  if (app.install.flatpak) list.push('Flatpak');
   if (app.install.apt) list.push('apt');
   if (app.install.snap) list.push('Snap');
   if (app.install.appimage) list.push('AppImage');
@@ -142,7 +110,6 @@ function methodsOf(app) {
 function isInstalled(app) {
   const i = app.install || {};
   if (i.deb && state.installed.deb.includes(i.deb)) return true;
-  if (i.flatpak && state.installed.flatpak.includes(i.flatpak)) return true;
   if (i.apt && state.installed.deb.includes(i.apt)) return true;
   if (i.appimage) {
     const key = `${app.name.replace(/[^\w.\-]+/g, '-')}.AppImage`.toLowerCase();
@@ -157,7 +124,6 @@ function commandOf(app) {
     const safe = String(i.deb || app.name).replace(/[^\w.\-]+/g, '_');
     return `wget -O /tmp/${safe}.deb "${i.url}" && sudo apt install /tmp/${safe}.deb`;
   }
-  if (i.flatpak) return `flatpak install flathub ${i.flatpak}`;
   if (i.apt) return `sudo apt install ${i.apt}`;
   if (i.snap) return `sudo snap install ${i.snap}`;
   if (i.appimage) {
@@ -172,7 +138,6 @@ function commandOf(app) {
 function countByCat(catId) {
   if (catId === 'all') return allApps().length;
   if (catId === 'fav') return state.favs.size;
-  if (catId === 'flathub') return state.extras.length;
   return allApps().filter((a) => (a.cats || []).includes(catId)).length;
 }
 
@@ -204,8 +169,6 @@ const ICON_PATHS = {
   // 游戏：手柄
   game:
     '<path d="M8.4 8.6h7.2a4.2 4.2 0 0 1 4.2 4.2v2.4a2.3 2.3 0 0 1-4.1 1.4l-.9-1.2H9.2l-.9 1.2a2.3 2.3 0 0 1-4.1-1.4v-2.4a4.2 4.2 0 0 1 4.2-4.2z"/><path d="M7.6 12.1h2M8.6 11.1v2"/><circle cx="15.6" cy="12.1" r=".9"/>',
-  // Flathub：六边形
-  flathub: '<path d="M12 3.3l7.4 4.3v8.8L12 20.7 4.6 16.4V7.6L12 3.3z"/><path d="M12 8.1v7.8"/>',
   // 收藏：心
   fav: '<path d="M12 20.3l-6.9-6.6a4.2 4.2 0 0 1 5.9-6l1 1 1-1a4.2 4.2 0 0 1 5.9 6l-6.9 6.6z"/>'
 };
@@ -220,7 +183,6 @@ const CAT_ICONS = {
   network: 'network',
   system: 'system',
   game: 'game',
-  flathub: 'flathub',
   fav: 'fav'
 };
 
@@ -233,7 +195,7 @@ function svgIcon(name, cls) {
   return svg;
 }
 
-const CAT_FILES = { essential: 85, dev: 27, design: 51, media: 79, office: 68, network: 24, system: 88, game: 73, flathub: 92, fav: 64, bundled: 37, myapps: 60 };
+const CAT_FILES = { essential: 85, dev: 27, design: 51, media: 79, office: 68, network: 24, system: 88, game: 73, fav: 64, bundled: 37, myapps: 60 };
 function catGlyph(id, fallback) {
   const badge = el('span', 'cat-badge');
   const img = el('img', 'cat-img');
@@ -668,7 +630,7 @@ function openDrawer(app) {
   const rows = [
     ['分类', (app.cats || []).map((c) => (state.categories.find((x) => x.id === c) || {}).name || c).join(' / ')],
     ['安装方式', methodsOf(app).join(' · ') || '官网下载'],
-    ['软件包', app.install.deb || app.install.apt || app.install.flatpak || app.install.snap || '—'],
+    ['软件包', app.install.deb || app.install.apt || app.install.snap || '—'],
     ['许可证', app.license || '—'],
     ['官网', (app.homepage || '').replace(/^https?:\/\//, '')]
   ];
@@ -778,7 +740,7 @@ async function refreshProbe() {
   try {
     state.installed = await window.api.probe();
   } catch (_) {
-    state.installed = { flatpak: [], deb: [], appimage: [] };
+    state.installed = { deb: [], appimage: [] };
   }
 }
 
@@ -807,7 +769,7 @@ function renderEnvBar() {
   bar.textContent = parts.join(' · ');
 }
 
-/* ---------------- 下载源 ---------------- */
+/* ---------------- 设置面板 ---------------- */
 
 function paintBadge(badge, result) {
   badge.className = 'badge';
@@ -825,124 +787,23 @@ function paintBadge(badge, result) {
   }
 }
 
-function urlOf(id) {
-  if (id === 'custom') {
-    const input = document.getElementById('src-custom');
-    return input ? input.value.trim() : '';
-  }
-  const src = SOURCES.find((s) => s.id === id);
-  return src ? src.url : '';
-}
-
-function renderSources() {
-  const box = $('#src-list');
-  box.textContent = '';
-
-  // 测过速就按延迟升序排，没测过保持固定顺序；自定义永远垫底
-  const fixed = SOURCES.filter((s) => s.id !== 'custom');
-  const custom = SOURCES.filter((s) => s.id === 'custom');
-  const order = Object.keys(state.probes).length
-    ? fixed.sort((a, b) => {
-        const pa = state.probes[a.id];
-        const pb = state.probes[b.id];
-        const va = pa && pa.ok ? pa.ms : Number.MAX_SAFE_INTEGER;
-        const vb = pb && pb.ok ? pb.ms : Number.MAX_SAFE_INTEGER;
-        return va - vb;
-      })
-    : fixed;
-
-  for (const src of order.concat(custom)) {
-    const row = el('div', 'src-row');
-    row.dataset.src = src.id;
-    if (state.pick === src.id) row.classList.add('on');
-
-    const radio = document.createElement('input');
-    radio.type = 'radio';
-    radio.name = 'download-source';
-    radio.checked = state.pick === src.id;
-    radio.addEventListener('change', () => {
-      state.pick = src.id;
-      for (const r of box.children) r.classList.toggle('on', r.dataset.src === src.id);
-      const custom = document.getElementById('src-custom');
-      if (custom) custom.classList.toggle('show', src.id === 'custom');
-    });
-
-    const main = el('div', 'src-main');
-    main.append(el('div', 'src-name', src.name), el('div', 'src-url', src.url || src.note));
-
-    if (src.id === 'custom') {
-      const input = document.createElement('input');
-      input.className = 'src-custom';
-      input.id = 'src-custom';
-      input.placeholder = 'https://example.com/flathub';
-      input.spellcheck = false;
-      if (state.pick === 'custom') input.classList.add('show');
-      main.append(input);
-    }
-
-    const badge = el('span', 'badge idle', '未测');
-    if (state.probes[src.id]) paintBadge(badge, state.probes[src.id]);
-
-    const testBtn = el('button', 'src-test', '测速');
-    testBtn.type = 'button';
-    testBtn.addEventListener('click', async () => {
-      testBtn.disabled = true;
-      testBtn.textContent = '…';
-      const result = await window.api.probeRepo(urlOf(src.id));
-      state.probes[src.id] = result;
-      paintBadge(badge, result);
-      testBtn.disabled = false;
-      testBtn.textContent = '测速';
-    });
-
-    row.append(radio, main, badge, testBtn);
-    row.addEventListener('click', (e) => {
-      if (e.target.closest('.src-test') || e.target === radio) return;
-      radio.checked = true;
-      radio.dispatchEvent(new Event('change'));
-    });
-
-    box.append(row);
-  }
-}
-
-async function refreshRemote() {
-  const info = await window.api.remotes();
-  const userFlathub = (info.user || []).find((r) => r.name === 'flathub');
-  const sysFlathub = (info.system || []).find((r) => r.name === 'flathub');
-  state.remote = userFlathub ? userFlathub.url : null;
-
-  const known = SOURCES.find((s) => s.url && state.remote && s.url.replace(/\/+$/, '') === state.remote.replace(/\/+$/, ''));
-  if (known) state.pick = known.id;
-
-  const box = $('#src-current');
-  box.textContent = '';
-  if (!info.linux) {
-    box.textContent = '当前系统不是 Linux，这里只能看，改不了实际源。';
-    return;
-  }
-  if (userFlathub) {
-    box.append(document.createTextNode('当前用户级源：'), el('b', '', userFlathub.url));
-  } else if (sysFlathub) {
-    box.append(document.createTextNode('用户级还没配 flatpak，系统级为：'), el('b', '', sysFlathub.url));
-  } else {
-    box.textContent = '还没有配置过 flathub 源，应用时会在用户级新建。';
-  }
-}
-
 async function openSourceModal() {
   $('#modal-mask').classList.add('show');
-  await refreshRemote();
   const settings = await window.api.settingsGet();
-  $('#api-base').value = (settings && settings.apiBase) || '';
-  const turbo = Boolean(settings && settings.turbo);
-  $('#turbo-toggle').checked = turbo;
-  $('#dl-conn').value = String(Math.floor(Number(settings && settings.downloadConnections)) || 128);
-  $('#dl-conn').disabled = !turbo;
-  $('#proxy-input').value = (settings && settings.proxy) || '';
-  $('#deepl-key').value = (settings && settings.deepLKey) || '';
-  if ($('#auto-tr')) $('#auto-tr').checked = !settings || settings.autoTranslate !== false;
-  renderSources();
+  const turbo = settings.turbo !== false;
+  if ($('#turbo-toggle')) $('#turbo-toggle').checked = turbo;
+  const conns = Math.floor(Number(settings.downloadConnections)) || 256;
+  if ($('#dl-conn')) {
+    $('#dl-conn').value = String(conns);
+    $('#dl-conn').disabled = !turbo;
+  }
+  if ($('#proxy-input')) $('#proxy-input').value = settings.proxy || '';
+  if ($('#deepl-key')) $('#deepl-key').value = settings.deepLKey || '';
+  if ($('#auto-tr')) $('#auto-tr').checked = settings.autoTranslate !== false;
+  if ($('#opt-tray')) $('#opt-tray').checked = settings.trayResident !== false;
+  if ($('#opt-notify')) $('#opt-notify').checked = settings.notifyUpdates !== false;
+  if ($('#opt-auto-app')) $('#opt-auto-app').checked = Boolean(settings.autoUpdateApps);
+  if ($('#opt-auto-self')) $('#opt-auto-self').checked = Boolean(settings.autoUpdateSelf);
 }
 
 function closeSourceModal() {
@@ -952,26 +813,7 @@ function closeSourceModal() {
   setTimeout(() => mask.classList.remove('show', 'closing'), 190);
 }
 
-async function applySource() {
-  const url = urlOf(state.pick);
-  if (!/^https?:\/\//i.test(url)) {
-    toast('地址要 http 或 https 开头');
-    return;
-  }
-  const btn = $('#src-apply');
-  btn.disabled = true;
-  const res = await window.api.setRemote(url);
-  btn.disabled = false;
-  if (res && res.ok) {
-    toast('已切换下载源');
-    await refreshRemote();
-  } else {
-    toast((res && (res.error || res.hint)) || '切换失败');
-  }
-}
-
 /* ---------------- 右键菜单（自绘） ---------------- */
-
 function hideContextMenu() {
   $('#ctxmenu').classList.remove('show');
 }
@@ -1014,7 +856,7 @@ function showContextMenu(app, x, y) {
   menu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - rect.height - 8))}px`;
 }
 
-/* ---------------- Flathub 目录同步 ---------------- */
+/* ---------------- 索引同步 ---------------- */
 
 function updateSyncBox() {
   const note = $('#sync-note');
@@ -1128,15 +970,22 @@ if (__autoTr) __autoTr.addEventListener('change', (e) => {
   $('#modal-mask').addEventListener('click', (e) => {
     if (e.target === $('#modal-mask')) closeSourceModal();
   });
-  $('#src-apply').addEventListener('click', applySource);
-  $('#api-save').addEventListener('click', async () => {
-    const value = $('#api-base').value.trim().replace(/\/+$/, '');
-    if (value && !/^https?:\/\//i.test(value)) {
-      toast('代理地址要 http 或 https 开头');
-      return;
-    }
-    await window.api.settingsSet({ apiBase: value, iconBase: value });
-    toast(value ? '已启用接口代理，重新同步生效' : '已改回直连官方');
+  $('#src-apply')?.addEventListener('click', () => {});
+  $('#opt-tray')?.addEventListener('change', async (e) => {
+    await window.api.settingsSet({ trayResident: e.target.checked });
+    toast(e.target.checked ? '关闭窗口后留在托盘' : '关闭窗口即退出');
+  });
+  $('#opt-notify')?.addEventListener('change', async (e) => {
+    await window.api.settingsSet({ notifyUpdates: e.target.checked });
+    toast(e.target.checked ? '有新版本会通知你' : '已关闭更新通知');
+  });
+  $('#opt-auto-app')?.addEventListener('change', async (e) => {
+    await window.api.settingsSet({ autoUpdateApps: e.target.checked });
+    toast(e.target.checked ? '应用有新版本会自动更新' : '已改为只提示不更新');
+  });
+  $('#opt-auto-self')?.addEventListener('change', async (e) => {
+    await window.api.settingsSet({ autoUpdateSelf: e.target.checked });
+    toast(e.target.checked ? '商店有新版本会自动更新' : '已改为只提示不更新');
   });
   $('#dl-conn-save').addEventListener('click', async () => {
     const raw = Number($('#dl-conn').value);
@@ -1203,20 +1052,7 @@ if (__autoTr) __autoTr.addEventListener('change', (e) => {
     warpOut.textContent = '断开中…';
     warpShow(await window.api.warpRun('disconnect'));
   });
-  $('#src-test-all').addEventListener('click', async () => {
-    const btn = $('#src-test-all');
-    btn.disabled = true;
-    btn.textContent = '测试中…';
-    await Promise.all(
-      SOURCES.map(async (src) => {
-        const result = await window.api.probeRepo(urlOf(src.id) || src.url);
-        state.probes[src.id] = result;
-      })
-    );
-    renderSources();
-    btn.disabled = false;
-    btn.textContent = '全部测速';
-  });
+  $('#src-test-all')?.addEventListener('click', () => {});
 
   function themeIcon(next) {
     const img = $('#btn-theme img');
@@ -1340,6 +1176,22 @@ if (__autoTr) __autoTr.addEventListener('change', (e) => {
     loadCatalog().then(() => {
       if (p && p.total) toast(`索引已就绪，共 ${p.total} 个应用`);
     }).catch(() => {});
+  });
+
+  // 后台驻留进程查到的更新，实时反映到界面上
+  window.api.onUpdatesPush((p) => {
+    if (!p) return;
+    const ups = Array.isArray(p.updates) ? p.updates : [];
+    updSet.clear();
+    for (const u of ups) updSet.add(u.id);
+    if (state.cat === 'myapps') renderGrid();
+    if (p.self && p.self.ok && p.self.newer) {
+      const out = document.getElementById('upd-out');
+      if (out) out.textContent = '发现新版本 ' + p.self.latest + '（当前 ' + p.self.current + '）';
+      const ins = document.getElementById('upd-install');
+      if (ins && p.self.deb) ins.classList.remove('hidden');
+      if (p.self.deb) updDeb = p.self.deb;
+    }
   });
 
   await loadCatalog();

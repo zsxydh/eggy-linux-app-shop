@@ -84,22 +84,8 @@
     <div class="modal-mask" id="modal-mask">
       <div class="modal">
         <div class="modal-head">
-          <h3>下载源</h3>
+          <h3>设置</h3>
           <button class="icon-btn" id="modal-close" aria-label="关闭">✕</button>
-        </div>
-        <p class="modal-desc">
-          Flathub 官方站点在国内时常抽风。切换后只影响当前用户的 flathub 仓库，装应用会走这里。
-        </p>
-        <div class="src-list" id="src-list"></div>
-        <div class="src-current" id="src-current"></div>
-        <div class="api-row">
-          <input
-            class="src-custom show"
-            id="api-base"
-            placeholder="Flathub 目录接口代理（可选，留空直连官方）"
-            spellcheck="false"
-          />
-          <button class="btn" id="api-save">保存</button>
         </div>
         <div class="turbo">
           <label class="turbo-head">
@@ -114,16 +100,28 @@
               type="number"
               min="1"
               max="256"
+              step="1"
               placeholder="预分配线程数 1 – 256"
               spellcheck="false"
             />
             <button class="btn" id="dl-conn-save">保存</button>
           </div>
+          <p class="warp-out" style="margin:0;padding:0 2px;border:0;background:none">安装、更新、自身升级都走这条通道。</p>
+        </div>
+        <div class="turbo">
+          <label class="turbo-head">
+            <span>后台与通知</span>
+            <em>关掉窗口后留在托盘，定期查更新</em>
+          </label>
+          <label class="autotr-row"><input type="checkbox" id="opt-tray" /><span>关闭窗口时驻留后台</span></label>
+          <label class="autotr-row"><input type="checkbox" id="opt-notify" /><span>有新版本时弹系统通知</span></label>
+          <label class="autotr-row"><input type="checkbox" id="opt-auto-app" /><span>应用有新版本时自动更新</span></label>
+          <label class="autotr-row"><input type="checkbox" id="opt-auto-self" /><span>商店自身有新版本时自动更新</span></label>
         </div>
         <div class="turbo">
           <label class="turbo-head">
             <span>网络与代理</span>
-            <em>填 WARP 本地代理后，目录同步与下载全部走它</em>
+            <em>填 WARP 本地代理后，索引刷新与下载全部走它</em>
           </label>
           <div class="api-row">
             <input
@@ -162,18 +160,13 @@
         <div class="turbo">
           <label class="turbo-head">
             <span>版本更新</span>
-            <em>从 GitHub 发布页检查新版本</em>
+            <em>直接下载新版安装包，不跳浏览器</em>
           </label>
           <div class="warp-row">
             <button class="btn" id="upd-check">检查更新</button>
             <button class="btn primary hidden" id="upd-install">一键更新</button>
-            <button class="btn hidden" id="upd-open">打开发布页</button>
           </div>
           <pre class="warp-out" id="upd-out">当前版本 —</pre>
-        </div>
-        <div class="modal-foot">
-          <button class="btn" id="src-test-all">全部测速</button>
-          <button class="btn primary" id="src-apply">应用</button>
         </div>
       </div>
     </div>

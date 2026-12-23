@@ -20,7 +20,7 @@ try {
 const doFetch = nodeFetch || _netFallback;
 
 const MB = 1048576;
-const UA = 'AppDock/0.2 (+flatpak client)';
+const UA = 'AppDock/0.3';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -133,7 +133,9 @@ async function download(url, dest, opts = {}) {
 
   const { len, ranges } = await probeSize(url, signal);
   const wanted = opts.connections ? Math.min(opts.connections, 256) : autoConnections(len);
-  const parts = ranges && len ? Math.max(1, wanted) : 1;
+  // 每片至少 256KB，小文件不用硬凑 256 个分片，免得全是碎片请求
+  const cap = len ? Math.max(1, Math.floor(len / (256 * 1024))) : 1;
+  const parts = ranges && len ? Math.min(Math.max(1, wanted), cap) : 1;
 
   const state = { got: 0 };
   let timer = null;

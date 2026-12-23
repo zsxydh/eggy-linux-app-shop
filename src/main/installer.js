@@ -49,16 +49,11 @@ function sh(cmd, args, onLog) {
 
 async function detectTools() {
   if (!isLinux) {
-    return { linux: false, flatpak: false, apt: false, snap: false, pkexec: false };
+    return { linux: false, apt: false, snap: false, pkexec: false };
   }
   const has = async (bin) => (await sh('which', [bin])).code === 0;
-  const [flatpak, apt, snap, pkexec] = await Promise.all([
-    has('flatpak'),
-    has('apt-get'),
-    has('snap'),
-    has('pkexec')
-  ]);
-  return { linux: true, flatpak, apt, snap, pkexec };
+  const [apt, snap, pkexec] = await Promise.all([has('apt-get'), has('snap'), has('pkexec')]);
+  return { linux: true, apt, snap, pkexec };
 }
 
 function listAppImages() {
@@ -80,11 +75,8 @@ function listAppImages() {
 }
 
 async function probe() {
-  if (!isLinux) return { linux: false, flatpak: [], deb: [], appimage: [] };
-  const [fp, dpkg] = await Promise.all([
-    sh('flatpak', ['list', '--app', '--columns=application']),
-    sh('dpkg-query', ['-W', '-f=${Package}\n'])
-  ]);
+  if (!isLinux) return { linux: false, deb: [], appimage: [] };
+  const dpkg = await sh('dpkg-query', ['-W', '-f=${Package}\n']);
   const lines = (text) =>
     text
       .split('\n')
@@ -92,7 +84,6 @@ async function probe() {
       .filter(Boolean);
   return {
     linux: true,
-    flatpak: fp.code === 0 ? lines(fp.out) : [],
     deb: dpkg.code === 0 ? lines(dpkg.out) : [],
     appimage: listAppImages()
   };
@@ -163,24 +154,6 @@ function writeDesktopEntry(name, execPath, iconPath) {
   const target = path.join(dir, `appdock-${safeName(name)}.desktop`);
   fs.writeFileSync(target, entry, { mode: 0o755 });
   return target;
-}
-
-async function installFlatpak(id, log) {
-  log('› 准备 Flathub 软件源\n');
-  await sh(
-    'flatpak',
-    ['remote-add', '--user', '--if-not-exists', 'flathub', 'https://flathub.org/repo/flathub.flatpakrepo'],
-    log
-  );
-  log(`\n› 开始安装 ${id}\n`);
-  const res = await sh('flatpak', ['install', '-y', '--user', 'flathub', id], log);
-  if (res.code === 0) return { ok: true, method: 'flatpak', target: id };
-  return {
-    ok: false,
-    method: 'flatpak',
-    error: `flatpak 退出码 ${res.code}`,
-    hint: '若提示找不到命令，请先安装 flatpak；若提示没有软件源，请检查网络能否访问 flathub.org。'
-  };
 }
 
 async function installApt(pkg, log) {
@@ -330,7 +303,6 @@ async function install(item, { log = () => {}, connections = 0, signal = null } 
   }
 
   if (plan.deb && plan.url) return installDeb(item, log, connections, signal);
-  if (plan.flatpak) return installFlatpak(plan.flatpak, log);
   if (plan.apt) return installApt(plan.apt, log);
   if (plan.appimage) return installAppImage(item, log, connections, signal);
   if (plan.snap) {
@@ -409,14 +381,6 @@ async function uninstall(item, { log = () => {} } = {}) {
     log('当前运行环境不是 Linux，卸载动作无法执行。\n');
     return { ok: false, error: '当前系统不是 Linux', hint: '该应用需要在 Linux 桌面上卸载。' };
   }
-  if (plan.flatpak) {
-    log(`› 卸载 ${plan.flatpak}\n`);
-    let res = await sh('flatpak', ['uninstall', '-y', '--user', plan.flatpak], log);
-    if (res.code !== 0) res = await sh('flatpak', ['uninstall', '-y', plan.flatpak], log);
-    return res.code === 0
-      ? { ok: true, method: 'flatpak', target: plan.flatpak }
-      : { ok: false, method: 'flatpak', error: `flatpak 退出码 ${res.code}` };
-  }
   if (plan.deb) {
     log(`› 卸载 ${plan.deb}\n`);
     const res = await sh('pkexec', ['apt-get', 'remove', '-y', plan.deb], log);
@@ -454,119 +418,4 @@ function cancel() {
   return false;
 }
 
-/* ---------------- Flathub 源切换 ---------------- */
-
-async function listRemotes() {
-  if (!isLinux) return { linux: false, user: [], system: [] };
-  const parse = (text) =>
-    text
-      .split('\n')
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .map((line) => {
-        const [name, ...rest] = line.split(/\s+/);
-        return { name, url: rest.join(' ') };
-      });
-  const [user, system] = await Promise.all([
-    sh('flatpak', ['remotes', '--user', '--columns=name,url']),
-    sh('flatpak', ['remotes', '--system', '--columns=name,url'])
-  ]);
-  return {
-    linux: true,
-    user: user.code === 0 ? parse(user.out) : [],
-    system: system.code === 0 ? parse(system.out) : []
-  };
-}
-
-async function setRemoteUrl(url, log = () => {}) {
-  if (!isLinux) {
-    return { ok: false, error: '仅 Linux 可用', hint: '切换源要在 Linux 桌面上执行。' };
-  }
-  if (!/^https?:\/\//i.test(String(url || ''))) {
-    return { ok: false, error: '地址不合法' };
-  }
-
-  const current = await listRemotes();
-  const exists = current.user.some((r) => r.name === 'flathub');
-
-  log(`› 目标源：${url}\n`);
-  const res = exists
-    ? await sh('flatpak', ['remote-modify', '--user', '--url', url, 'flathub'], log)
-    : await sh('flatpak', ['remote-add', '--user', '--if-not-exists', 'flathub', url], log);
-
-  if (res.code === 0) {
-    log('✓ 已切换，下次安装会走这个源\n');
-    return { ok: true, url };
-  }
-  return { ok: false, error: `flatpak 退出码 ${res.code}`, hint: '可能需要先安装 flatpak，或检查地址是否可访问。' };
-}
-
-/* 拉固定字节数测真实带宽：延迟好看但下载龟速的源会在这里露馅。
-   用 fetch 是为了自动跟随 302 —— 上交大就是 302 回官方，不跟随会测出 0。
-   并发开 8：flatpak 用的 ostree 默认就是 8 条并发连接，测出来的数才是装软件时的真实体感。 */
-async function probeSpeed(url, bytes = 2097152, conns = 8) {
-  const started = Date.now();
-  const part = Math.ceil(bytes / conns);
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 45000);
-  let got = 0;
-
-  try {
-    await Promise.all(
-      Array.from({ length: conns }, async (_, i) => {
-        const start = i * part;
-        const res = await fetch(url, {
-          headers: { Range: `bytes=${start}-${start + part - 1}` },
-          signal: ctrl.signal
-        });
-        if (res.status !== 200 && res.status !== 206) {
-          res.body?.cancel?.();
-          return;
-        }
-        const buf = await res.arrayBuffer();
-        got += buf.byteLength;
-      })
-    );
-    clearTimeout(timer);
-    const ms = Math.max(1, Date.now() - started);
-    return { mbps: got / 1048576 / (ms / 1000), got, ms };
-  } catch (_) {
-    clearTimeout(timer);
-    const ms = Math.max(1, Date.now() - started);
-    return { mbps: got / 1048576 / (ms / 1000), got, ms };
-  }
-}
-
-async function probeRepo(url) {
-  const base = String(url).replace(/\/+$/, '');
-  const started = Date.now();
-  let status = 0;
-  let latency = 0;
-
-  try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 8000);
-    const res = await fetch(`${base}/config`, { signal: ctrl.signal });
-    clearTimeout(timer);
-    const text = await res.text();
-    status = res.status;
-    latency = Date.now() - started;
-    const valid = res.ok && /\[core\]/.test(text) && /repo_version/.test(text);
-    if (!valid) return { ok: false, status, ms: latency, url };
-  } catch (err) {
-    return { ok: false, error: String(err && err.message), ms: Date.now() - started, url };
-  }
-
-  const speed = await probeSpeed(`${base}/summary`, 1048576);
-  return {
-    ok: true,
-    status,
-    ms: latency,
-    mbps: Number(speed.mbps.toFixed(2)),
-    testMs: speed.ms,
-    got: speed.got,
-    url
-  };
-}
-
-module.exports = { probe, detectTools, install, uninstall, listUpdates, updatePackages, cancel, listRemotes, setRemoteUrl, probeRepo };
+module.exports = { probe, detectTools, install, uninstall, listUpdates, updatePackages, cancel };
