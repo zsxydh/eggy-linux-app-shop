@@ -26,6 +26,10 @@ function installFromZip(dir, zipPath) {
   return py.installFromZip(dir || userData(), zipPath);
 }
 
+function installDeps(dir) {
+  return py.installDeps(dir || userData());
+}
+
 function uninstall(dir) {
   return py.uninstall(dir || userData());
 }
@@ -46,7 +50,7 @@ async function download(url, dest, opts = {}) {
   if (info.available) {
     // want=0 表示超高速被关掉，退回单线程
     const threads = want ? Math.max(1, Math.min(want, info.cap)) : 1;
-    say(`[py] Python 模块引擎 · ${threads} 线程 · ${info.python}\n`);
+    say(`[py] Ghost 引擎 · ${threads} 线程 · ${info.python}\n`);
     try {
       const r = await py.download(url, dest, {
         threads,
@@ -90,5 +94,6 @@ module.exports = {
   refresh,
   install,
   installFromZip,
+  installDeps,
   uninstall
 };

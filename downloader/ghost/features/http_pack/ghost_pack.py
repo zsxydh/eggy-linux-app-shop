@@ -1,0 +1,202 @@
+from __future__ import annotations
+
+import re
+from dataclasses import replace
+from email.message import Message
+from email.utils import collapse_rfc2231_value
+from mimetypes import guess_extension
+from time import time_ns
+from urllib.parse import unquote, urlparse, parse_qs
+
+from loguru import logger
+
+from app.client import buildClient, toEmulation
+from app.config.cfg import cfg
+from app.models.task import (
+    RemoteFile, Task, TaskOptions, ResourceTaskOptions, SpecialFileSize,
+)
+from app.platform.filesystem import toSafeFilename
+from .task import HttpTask, HttpTaskStep
+
+        
+
+DOWNLOADABLE_EXTENSIONS = frozenset({
+    ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm", ".ts", ".m2ts",
+    ".mp3", ".flac", ".wav", ".aac", ".ogg", ".m4a", ".wma", ".opus",
+    ".zip", ".rar", ".7z", ".tar", ".gz", ".bz2", ".xz", ".zst",
+    ".exe", ".msi", ".dmg", ".deb", ".rpm", ".appimage", ".pkg",
+    ".iso", ".img",
+    ".pdf", ".epub",
+    ".apk", ".ipa",
+})
+
+async def probe(options: TaskOptions) -> RemoteFile:
+    url = options.url
+    userAgent = options.userAgent
+    name = ""
+    profile = options.clientProfile or cfg.clientProfile.value
+    sourceUa = (
+        options.sourceUserAgent
+        or next((v for k, v in options.headers.items() if k.lower() == "user-agent"), "")
+    ) if profile == "auto" and not userAgent else ""
+    emulation = toEmulation(profile, sourceUa)
+    client = buildClient(
+        emulation=emulation,
+        headers=options.headers or None,
+        userAgent=userAgent or None,
+        sourceUserAgent=sourceUa,
+        timeout=30,
+    )
+
+    def rangeTotal(h: dict) -> int:
+        cr = h.get("content-range", "")
+        if not cr or "/" not in cr:
+            return SpecialFileSize.UNKNOWN
+        _, _, total = cr.rpartition("/")
+        if not total or total == "*":
+            return SpecialFileSize.UNKNOWN
+        try:
+            size = int(total)
+        except ValueError:
+            return SpecialFileSize.UNKNOWN
+        return size if size > 0 else SpecialFileSize.UNKNOWN
+
+    def bodyLength(h: dict) -> int:
+        val = h.get("content-length", "").strip()
+        if not val:
+            return SpecialFileSize.UNKNOWN
+        try:
+            length = int(val)
+        except ValueError:
+            return SpecialFileSize.UNKNOWN
+        return length if length > 0 else SpecialFileSize.UNKNOWN
+
+    async def request(rangeValue: str = "") -> tuple[int, dict[str, str], str]:
+        probeHeaders = {"accept-encoding": "identity"}
+        if rangeValue:
+            probeHeaders["range"] = rangeValue
+        response = await client.get(url, headers=probeHeaders)
+        try:
+            status = response.status.as_int()
+            if status not in {200, 206, 416}:
+                response.raise_for_status()
+            return (
+                status,
+                {bytes(k).decode().lower(): bytes(v).decode() for k, v in response.headers},
+                str(response.url),
+            )
+        finally:
+            response.close()
+
+    try:
+        statusCode, responseHeaders, finalUrl = await request("bytes=1-1")
+
+        fileSize = rangeTotal(responseHeaders)
+        canUseRangeRequests = statusCode == 206 and "content-range" in responseHeaders
+
+        if canUseRangeRequests:
+            logger.debug(
+                "偏移 Range 探测成功, content-range: {}, fileSize: {}",
+                responseHeaders.get("content-range", ""), fileSize,
+            )
+        else:
+            fileSize = bodyLength(responseHeaders)
+            logger.debug(
+                "偏移 Range 探测返回 {}, content-length: {}",
+                statusCode, responseHeaders.get("content-length", ""),
+            )
+
+            if statusCode == 200 and fileSize in {SpecialFileSize.UNKNOWN, 1}:
+                fbStatus, fbHeaders, _ = await request("bytes=0-0")
+                fbSize = rangeTotal(fbHeaders)
+                if fbStatus == 206 and "content-range" in fbHeaders:
+                    logger.debug(
+                        "回退 Range 探测成功, content-range: {}, fileSize: {}",
+                        fbHeaders.get("content-range", ""), fbSize,
+                    )
+                    fileSize = fbSize
+                    canUseRangeRequests = True
+                else:
+                    if fileSize == SpecialFileSize.UNKNOWN:
+                        fileSize = bodyLength(fbHeaders)
+                        if fileSize == SpecialFileSize.UNKNOWN and fbStatus == 416:
+                            fileSize = rangeTotal(fbHeaders)
+
+        cd = responseHeaders.get("content-disposition", "")
+        if cd:
+            msg = Message()
+            msg["Content-Disposition"] = cd
+            params = msg.get_params(header="Content-Disposition")
+            paramDict = {k.lower(): v for k, v in params}
+            name = unquote(collapse_rfc2231_value(
+                paramDict.get("filename") or paramDict.get("filename*") or ""
+            )).strip("\"' ")
+
+        if not name and "content-location" in responseHeaders:
+            cl = responseHeaders["content-location"]
+            name = unquote(urlparse(cl).path.split("/")[-1])
+
+        if not name:
+            queryParams = parse_qs(urlparse(finalUrl).query)
+            rcd = queryParams.get("response-content-disposition", [""])[0]
+            if "filename=" in rcd.lower():
+                m = re.search(r'filename\s*=\s*["\']?([^"\';]+)["\']?', rcd, re.IGNORECASE)
+                if m:
+                    name = unquote(m.group(1)).strip("\"' ")
+
+        if not name:
+            path = urlparse(finalUrl).path
+            if path and "/" in path:
+                cleanPath = path.split(";")[0]
+                name = unquote(cleanPath.split("/")[-1])
+
+        contentType = responseHeaders.get("content-type", "").split(";", 1)[0].lower().strip()
+        standardExt = guess_extension(contentType) if contentType else ""
+        standardExt = standardExt or ""
+
+        if not name:
+            name = f"file_{time_ns()}{standardExt}"
+        elif "." not in name and standardExt:
+            name = f"{name}{standardExt}"
+
+        name = toSafeFilename(name, fallback=f"file_{time_ns()}")
+
+        lastModified = responseHeaders.get("last-modified", "")
+    finally:
+        client.close()
+
+    return RemoteFile(
+        name=name,
+        fileSize=fileSize,
+        canUseRangeRequests=canUseRangeRequests,
+        lastModified=lastModified,
+        contentType=contentType,
+    )
+
+def buildStep(stepType: type[HttpTaskStep], stepIndex: int, url: str, options: TaskOptions,
+              file: RemoteFile | None = None, **kwargs) -> HttpTaskStep:
+    fields = {
+        "stepIndex": stepIndex,
+        "url": url,
+        "fileSize": file.fileSize if file else 0,
+        "headers": dict(options.headers),
+        "clientProfile": options.clientProfile,
+        "userAgent": options.userAgent,
+        "subworkerCount": options.subworkerCount,
+        "canUseRangeRequests": file.canUseRangeRequests if file else False,
+        "lastModified": file.lastModified if file else "",
+    }
+    return stepType(**{**fields, **kwargs})
+
+def buildTask(options: TaskOptions) -> HttpTask:
+    name = options.file.name
+    if isinstance(options, ResourceTaskOptions) and options.name:
+        name = toSafeFilename(options.name, fallback=f"file_{time_ns()}")
+    task = HttpTask(
+        name=name,
+        url=options.url,
+        fileSize=options.file.fileSize,
+        outputFolder=options.outputFolder,
+    )
+    task.addStep(buildStep(HttpTaskStep, 1, options.url, options, options.file))
+    return task

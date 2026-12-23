@@ -14,3 +14,6 @@ worker/
 preview*.png
 _dl/
 preview-icons/
+
+__pycache__/
+*.pyc

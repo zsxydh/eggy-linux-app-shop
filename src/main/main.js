@@ -447,7 +447,7 @@ ipcMain.handle('module:status', async () => {
   };
 });
 
-// 装模块 = 把随包的 eggy_dl.py 铺到 userData/downloader，顺手补齐 python3
+// 装模块 = 把随包的 downloader 目录铺到 userData/downloader，顺手补齐 python3 与引擎依赖
 ipcMain.handle('module:install', async (event) => {
   const log = (text) => {
     if (!event.sender.isDestroyed()) event.sender.send('install:log', String(text));
@@ -459,8 +459,16 @@ ipcMain.handle('module:install', async (event) => {
       await installer.ensureDeps(['python3'], log);
       info = downloader.refresh(app.getPath('userData'));
     }
-    log('› 释放下载模块脚本…\n');
+    log('› 释放下载模块…\n');
     info = downloader.install(app.getPath('userData'));
+    if (!info.available && info.deps && info.deps.length) {
+      log('› 补齐引擎依赖 ' + info.deps.join(' ') + '…\n');
+      try {
+        info = downloader.installDeps(app.getPath('userData'));
+      } catch (depErr) {
+        log('✗ 依赖安装失败：' + String((depErr && depErr.message) || depErr) + '\n');
+      }
+    }
     if (info.available) log('✓ 下载模块就绪，最高 ' + info.cap + ' 连接\n');
     else log('✗ 模块仍不可用：' + info.reason + '\n');
     return {

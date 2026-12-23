@@ -1,11 +1,11 @@
 'use strict';
 
 /**
- * 可选下载模块：Python 分片下载器（downloader/eggy_dl.py）。
+ * 可选下载模块：Python 引擎（downloader/ghost，取自 Ghost-Downloader-3 核心）。
  *
- * 模块独立成一个 zip 挂到每个 Release 上，仓库里也留了一份源文件。
- * 没装模块时整条链路只用单线程，装了才放开 1–256 连接，
- * 并额外拿到断点续传和失败区间重分配。
+ * 模块独立成一个 zip 挂到每个 Release 上，仓库里也留了一份源码。
+ * 没装模块时整条链路只用单线程，装了才放开多连接，
+ * 并额外拿到断点续传、分片切分与失败区间重分配。
  */
 
 const fs = require('node:fs');
@@ -14,11 +14,15 @@ const zlib = require('node:zlib');
 const { spawn, execFileSync } = require('node:child_process');
 
 const MODULE_DIR_NAME = 'downloader';
-const SCRIPT_NAME = 'eggy_dl.py';
+const SCRIPT_REL = path.join('ghost', 'run.py');
+const REQUIRED_PY = ['wreq', 'loguru', 'certifi'];
 
-// asar 内随包分发的那一份
-function bundledScript() {
-  return path.join(__dirname, '..', '..', 'downloader', SCRIPT_NAME);
+// asar 内随包分发的那一份；electron-builder 会把它解包到 app.asar.unpacked
+function bundledDir() {
+  const inner = path.join(__dirname, '..', '..', 'downloader');
+  const unpacked = inner.split('app.asar').join('app.asar.unpacked');
+  if (unpacked !== inner && fs.existsSync(path.join(unpacked, SCRIPT_REL))) return unpacked;
+  return inner;
 }
 
 function moduleDir(userDataDir) {
@@ -26,37 +30,56 @@ function moduleDir(userDataDir) {
 }
 
 function installedScript(userDataDir) {
-  return path.join(moduleDir(userDataDir), SCRIPT_NAME);
+  return path.join(moduleDir(userDataDir), SCRIPT_REL);
 }
 
 function findPython() {
   for (const bin of ['python3', 'python']) {
     try {
-      const out = execFileSync(bin, ['-c', 'import sys;print(sys.version_info[0])'], {
+      const out = execFileSync(bin, ['-c', 'import sys;print(sys.version_info[0], sys.version_info[1])'], {
         timeout: 5000,
         encoding: 'utf8'
       });
-      if (String(out).trim() === '3') return bin;
+      const [major, minor] = String(out).trim().split(' ').map(Number);
+      if (major === 3 && minor >= 10) return bin;
     } catch (_) {}
   }
   return '';
+}
+
+/** 引擎依赖 wreq / loguru / certifi，缺了就等于模块不可用 */
+function missingDeps(python) {
+  if (!python) return REQUIRED_PY.slice();
+  const probe =
+    'import importlib.util as u;' +
+    'mods=["wreq","loguru","certifi"];' +
+    'print(",".join(m for m in mods if u.find_spec(m) is None))';
+  try {
+    const out = execFileSync(python, ['-c', probe], { timeout: 20000, encoding: 'utf8' });
+    return String(out).trim().split(',').filter(Boolean);
+  } catch (_) {
+    return REQUIRED_PY.slice();
+  }
 }
 
 let cached = null;
 
 /**
  * @param {string} userDataDir
- * @returns {{available:boolean, python:string, script:string, cap:number, reason:string, installed:boolean}}
+ * @returns {{available:boolean, python:string, script:string, cap:number, reason:string, installed:boolean, deps:string[]}}
  */
 function status(userDataDir) {
   if (cached && cached.dir === userDataDir) return cached.info;
-  const python = process.platform === 'linux' ? findPython() : '';
+  const python = findPython();
   const script = userDataDir ? installedScript(userDataDir) : '';
   const installed = Boolean(script && fs.existsSync(script));
-  const available = Boolean(python && installed);
+  const deps = python && installed ? missingDeps(python) : REQUIRED_PY.slice();
+  const available = Boolean(python && installed && deps.length === 0);
+
   let reason = '';
   if (!python) reason = '缺少 python3';
   else if (!installed) reason = '模块未安装';
+  else if (deps.length) reason = '缺少依赖 ' + deps.join(' ');
 
   const info = {
     available,
@@ -64,7 +87,8 @@ function status(userDataDir) {
     python,
     script,
     cap: available ? 256 : 1,
-    reason
+    reason,
+    deps
   };
   cached = { dir: userDataDir, info };
   return info;
@@ -75,36 +99,41 @@ function refresh(userDataDir) {
   return status(userDataDir);
 }
 
-/**
- * 把随包分发的脚本铺到 userData/downloader 下，等于「安装模块」。
- * 目标目录可写就够了，不需要 root。
- */
+/** 递归复制随包分发的整个 downloader 目录到 userData/downloader */
 function install(userDataDir) {
-  const src = bundledScript();
-  if (!fs.existsSync(src)) throw new Error('包里缺少 downloader/eggy_dl.py');
+  const src = bundledDir();
+  if (!fs.existsSync(path.join(src, SCRIPT_REL))) {
+    throw new Error('包里缺少 downloader/' + SCRIPT_REL);
+  }
   const dir = moduleDir(userDataDir);
   fs.mkdirSync(dir, { recursive: true });
-  const dest = installedScript(userDataDir);
-  fs.copyFileSync(src, dest);
-  fs.chmodSync(dest, 0o755);
+  fs.cpSync(src, dir, { recursive: true, force: true });
   return refresh(userDataDir);
 }
 
-/** 从用户选的 zip 里解出脚本，同名覆盖 */
+/** 从用户选的 zip 里整包解压到 userData/downloader */
 function installFromZip(userDataDir, zipPath) {
   const buf = fs.readFileSync(zipPath);
-  const target = extractFile(buf, SCRIPT_NAME);
-  if (!target) throw new Error('zip 里没找到 ' + SCRIPT_NAME);
+  const files = extractAll(buf);
+  if (!files.some((f) => f.name.replace(/\\/g, '/').endsWith('ghost/run.py'))) {
+    throw new Error('zip 里没找到 ghost/run.py');
+  }
   const dir = moduleDir(userDataDir);
   fs.mkdirSync(dir, { recursive: true });
-  const dest = installedScript(userDataDir);
-  fs.writeFileSync(dest, target);
-  fs.chmodSync(dest, 0o755);
+  for (const file of files) {
+    const rel = file.name.replace(/\\/g, '/').replace(/^\.\//, '');
+    if (rel.endsWith('/')) continue;
+    const dest = path.join(dir, rel);
+    if (!dest.startsWith(dir)) continue; // 防目录穿越
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, file.data);
+  }
   return refresh(userDataDir);
 }
 
-/** 极简 zip 解压：只取单文件，够用就行，不引第三方库 */
-function extractFile(buf, name) {
+/** 极简 zip 解压：只认 method 0 / 8，不引第三方库 */
+function extractAll(buf) {
+  const out = [];
   let off = 0;
   while (off + 30 <= buf.length) {
     if (buf.readUInt32LE(off) !== 0x04034b50) break;
@@ -112,18 +141,36 @@ function extractFile(buf, name) {
     const compSize = buf.readUInt32LE(off + 18);
     const nameLen = buf.readUInt16LE(off + 26);
     const extraLen = buf.readUInt16LE(off + 28);
-    const fname = buf.slice(off + 30, off + 30 + nameLen).toString('utf8');
+    const name = buf.slice(off + 30, off + 30 + nameLen).toString('utf8');
     const dataStart = off + 30 + nameLen + extraLen;
-    const data = buf.slice(dataStart, dataStart + compSize);
-    if (path.basename(fname) === name) {
-      if (method === 0) return data;
-      if (method === 8) return zlib.inflateRawSync(data);
-      throw new Error('不支持的压缩方式 ' + method);
-    }
+    const raw = buf.slice(dataStart, dataStart + compSize);
     off = dataStart + compSize;
-    if (!compSize) break;
+    if (name.endsWith('/') || compSize === 0 && name.endsWith('/')) continue;
+    if (method === 0) out.push({ name, data: raw });
+    else if (method === 8) out.push({ name, data: zlib.inflateRawSync(raw) });
   }
-  return null;
+  return out;
+}
+
+/** 给引擎补齐 pip 依赖，PEP 668 环境自动加 --break-system-packages */
+function installDeps(userDataDir) {
+  const info = refresh(userDataDir);
+  if (!info.python) throw new Error('缺少 python3');
+  const base = ['-m', 'pip', 'install', '--user', '--disable-pip-version-check', ...REQUIRED_PY];
+  const attempts = [base, [...base, '--break-system-packages']];
+  let last = '';
+  for (const args of attempts) {
+    try {
+      execFileSync(info.python, args, { timeout: 180000, encoding: 'utf8' });
+      last = '';
+      break;
+    } catch (e) {
+      last = String(e.stderr || e.message || '');
+      if (!/externally-managed|break-system-packages/i.test(last)) break;
+    }
+  }
+  if (last) throw new Error('依赖安装失败：' + last.split('\n').filter(Boolean).slice(-3).join(' '));
+  return refresh(userDataDir);
 }
 
 function uninstall(userDataDir) {
@@ -135,7 +182,8 @@ function uninstall(userDataDir) {
 }
 
 /**
- * 用 Python 模块下载，onProgress 回调格式与内置引擎一致。
+ * 用 Python 引擎下载，onProgress 回调格式与内置引擎一致。
+ * 默认 --split-mb 8：上游切分阈值太小会导致频繁重连，实测反而更慢。
  */
 function download(url, dest, opts = {}) {
   const { threads = 8, onProgress, signal, userDataDir } = opts;
@@ -145,11 +193,17 @@ function download(url, dest, opts = {}) {
   }
 
   return new Promise((resolve, reject) => {
-    const args = [info.script, '--url', url, '--out', dest, '--threads', String(threads)];
+    const args = [
+      info.script,
+      '--url', url,
+      '--out', dest,
+      '--threads', String(threads),
+      '--split-mb', '8'
+    ];
     let child;
     try {
       child = spawn(info.python, args, {
-        env: { ...process.env, PYTHONUNBUFFERED: '1', LC_ALL: 'C.UTF-8' }
+        env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8', LC_ALL: 'C.UTF-8' }
       });
     } catch (e) {
       reject(e);
@@ -217,8 +271,13 @@ function download(url, dest, opts = {}) {
     child.on('close', (code) => {
       if (signal) signal.removeEventListener('abort', onAbort);
       if (code === 0) {
-        if (onProgress) onProgress({ got, total: total || got, speed: 0, parts, done: true });
-        resolve({ bytes: got || total, parts, engine: 'python', splits: splitCount });
+        let size = 0;
+        try {
+          size = fs.statSync(dest).size;
+        } catch (_) {}
+        const bytes = size || got || total;
+        if (onProgress) onProgress({ got: bytes, total: bytes, speed: 0, parts, done: true });
+        resolve({ bytes, parts, engine: 'python', splits: splitCount });
       } else {
         reject(new Error(failed || '下载模块退出码 ' + code));
       }
@@ -231,6 +290,7 @@ module.exports = {
   refresh,
   install,
   installFromZip,
+  installDeps,
   uninstall,
   download,
   moduleDir,

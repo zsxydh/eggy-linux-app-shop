@@ -19,6 +19,8 @@ npmRebuild: false
 asarUnpack:
   - '**/node_modules/onnxruntime-node/**/*'
   - '**/node_modules/@huggingface/**/*'
+  # 下载模块要从 asar 里整目录拷到用户目录，解包出来更稳
+  - 'downloader/**/*'
 
 artifactName: "${productName}-${version}-${arch}.${ext}"
 

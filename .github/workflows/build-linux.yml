@@ -45,7 +45,8 @@ jobs:
       - name: 打包下载模块
         run: |
           cd downloader
-          zip -r "../dist/eggy-downloader-${GITHUB_REF_NAME#v}.zip" .
+          find . -name '__pycache__' -type d -prune -exec rm -rf {} +
+          zip -r "../dist/eggy-downloader-${GITHUB_REF_NAME#v}.zip" . -x '.*' -x '__pycache__/*' -x '*/__pycache__/*' -x '*.pyc'
           cd ..
           ls -lh dist/
 
