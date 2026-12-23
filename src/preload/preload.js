@@ -14,12 +14,7 @@ contextBridge.exposeInMainWorld('api', {
   installUpdate: (url) => ipcRenderer.invoke('update:install', url),
   listUpdates: () => ipcRenderer.invoke('apps:updates'),
   updateApps: (ids) => ipcRenderer.invoke('apps:update', ids),
-  openExternal: (url) => ipcRenderer.send('shell:open-external', url),
   cancel: () => ipcRenderer.send('sys:cancel'),
-
-  remotes: () => ipcRenderer.invoke('flatpak:remotes'),
-  setRemote: (url) => ipcRenderer.invoke('flatpak:set-remote', url),
-  probeRepo: (url) => ipcRenderer.invoke('net:probe', url),
 
   catalogStatus: () => ipcRenderer.invoke('catalog:status'),
   catalogList: () => ipcRenderer.invoke('catalog:list'),
@@ -34,6 +29,12 @@ contextBridge.exposeInMainWorld('api', {
     const handler = (_e, payload) => cb(payload);
     ipcRenderer.on('catalog:refreshed', handler);
     return () => ipcRenderer.removeListener('catalog:refreshed', handler);
+  },
+  // 后台驻留进程推上来的更新结果
+  onUpdatesPush: (cb) => {
+    const handler = (_e, payload) => cb(payload);
+    ipcRenderer.on('updates:push', handler);
+    return () => ipcRenderer.removeListener('updates:push', handler);
   },
 
   settingsGet: () => ipcRenderer.invoke('settings:get'),
