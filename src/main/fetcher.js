@@ -24,6 +24,20 @@ const UA = 'AppDock/0.3';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// 单次读多久没数据就判定这条连接已经半死。CDN 经常把连接放在那儿不发数据也不关，
+// 没有这个超时就会永远停在 99% 不动。
+const IDLE_MS = 20000;
+// 整体多久没有任何进展就判定下载死了，别让界面一直转圈
+const STALL_MS = 90000;
+
+function withIdle(promise, ms = IDLE_MS) {
+  let timer;
+  const guard = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('IDLE_TIMEOUT')), ms);
+  });
+  return Promise.race([promise, guard]).finally(() => clearTimeout(timer));
+}
+
 /* 灏忔枃浠跺紑澶氳繛鎺ュ弽鑰屾洿鎱紙鎻℃墜寮€閿€ > 鏀剁泭锛夛紝鎸変綋绉喅瀹?*/
 function autoConnections(size) {
   if (!size || size < 4 * MB) return 1;
@@ -74,6 +88,7 @@ async function pullRange(fh, url, start, end, signal, state) {
   let written = 0;
 
   while (true) {
+    let reader = null;
     try {
       const res = await doFetch(url, {
         headers: { Range: `bytes=${start + written}-${end}`, 'user-agent': UA },
@@ -97,10 +112,10 @@ async function pullRange(fh, url, start, end, signal, state) {
         throw new Error('RANGE_MISMATCH');
       }
 
-      const reader = res.body.getReader();
+      reader = res.body.getReader();
       let pos = start + written;
       while (true) {
-        const { done, value } = await reader.read();
+        const { done, value } = await withIdle(reader.read());
         if (done) break;
         if (!value || !value.length) continue;
         await fh.write(value, 0, value.length, pos);
@@ -112,6 +127,12 @@ async function pullRange(fh, url, start, end, signal, state) {
       if (written !== total) throw new Error('SHORT_READ');
       return;
     } catch (err) {
+      if (reader) {
+        try {
+          await reader.cancel();
+        } catch (_) {}
+        reader = null;
+      }
       if (signal && signal.aborted) throw err;
       attempt += 1;
       if (attempt > 8) throw err;
@@ -142,6 +163,28 @@ async function download(url, dest, opts = {}) {
   let lastTick = Date.now();
   let lastGot = 0;
 
+  // 整体停滞看门狗：连着 90 秒一个字节都没多就主动收尾，别让安装流程挂死
+  let stalled = false;
+  const ctrl = new AbortController();
+  const linkAbort = () => ctrl.abort();
+  if (signal) {
+    if (signal.aborted) ctrl.abort();
+    else signal.addEventListener('abort', linkAbort, { once: true });
+  }
+  let watchGot = -1;
+  let watchAt = Date.now();
+  const watchdog = setInterval(() => {
+    if (state.got > watchGot) {
+      watchGot = state.got;
+      watchAt = Date.now();
+      return;
+    }
+    if (Date.now() - watchAt > STALL_MS) {
+      stalled = true;
+      ctrl.abort();
+    }
+  }, 5000);
+
   if (onProgress) {
     timer = setInterval(() => {
       const now = Date.now();
@@ -155,12 +198,12 @@ async function download(url, dest, opts = {}) {
   const fh = await fsp.open(dest, 'w');
   try {
     if (parts <= 1) {
-      const res = await doFetch(url, { redirect: 'follow', headers: { 'user-agent': UA }, signal });
+      const res = await doFetch(url, { redirect: 'follow', headers: { 'user-agent': UA }, signal: ctrl.signal });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const reader = res.body.getReader();
       let pos = 0;
       while (true) {
-        const { done, value } = await reader.read();
+        const { done, value } = await withIdle(reader.read());
         if (done) break;
         if (value && value.length) {
           await fh.write(value, 0, value.length, pos);
@@ -175,12 +218,13 @@ async function download(url, dest, opts = {}) {
         const start = i * chunk;
         if (start >= len) break;
         const end = Math.min(start + chunk - 1, len - 1);
-        jobs.push(pullRange(fh, url, start, end, signal, state));
+        jobs.push(pullRange(fh, url, start, end, ctrl.signal, state));
       }
       try {
         await Promise.all(jobs);
       } catch (err) {
         if (signal && signal.aborted) throw err;
+        if (stalled) throw new Error('下载停滞：连接长时间没有数据，已中断，重试即可');
         // 分片彻底失败时退回单连接重下一遍，宁可慢也别整单作废
         if (onProgress) onProgress({ got: 0, total: len, speed: 0, parts: 1 });
         state.got = 0;
@@ -189,7 +233,7 @@ async function download(url, dest, opts = {}) {
         const reader = res.body.getReader();
         let pos = 0;
         while (true) {
-          const { done, value } = await reader.read();
+          const { done, value } = await withIdle(reader.read());
           if (done) break;
           if (!value || !value.length) continue;
           await fh.write(value, 0, value.length, pos);
@@ -199,8 +243,10 @@ async function download(url, dest, opts = {}) {
       }
     }
   } finally {
+    clearInterval(watchdog);
     if (timer) clearInterval(timer);
     await fh.close();
+    if (signal) signal.removeEventListener('abort', linkAbort);
   }
 
   const bytes = state.got;

@@ -264,6 +264,18 @@ function download(url, dest, opts = {}) {
     let got = 0;
     let splitCount = 0;
     let failed = '';
+    let stalled = false;
+
+    // 引擎自己也有读超时，这里再加一道：60 秒没有进度事件就判死，
+    // 免得子进程挂在那儿，上层安装流程永远等不到结果。
+    let lastEvent = Date.now();
+    const watchdog = setInterval(() => {
+      if (Date.now() - lastEvent <= 60000) return;
+      stalled = true;
+      try {
+        child.kill('SIGKILL');
+      } catch (_) {}
+    }, 5000);
 
     const onAbort = () => {
       try {
@@ -276,6 +288,7 @@ function download(url, dest, opts = {}) {
     }
 
     child.stdout.on('data', (chunk) => {
+      lastEvent = Date.now();
       buf += chunk.toString();
       let idx;
       while ((idx = buf.indexOf('\n')) >= 0) {
@@ -315,8 +328,12 @@ function download(url, dest, opts = {}) {
       if (s) failed = failed || s;
     });
 
-    child.on('error', (e) => reject(e));
+    child.on('error', (e) => {
+      clearInterval(watchdog);
+      reject(e);
+    });
     child.on('close', (code) => {
+      clearInterval(watchdog);
       if (signal) signal.removeEventListener('abort', onAbort);
       if (code === 0) {
         let size = 0;
@@ -326,6 +343,8 @@ function download(url, dest, opts = {}) {
         const bytes = size || got || total;
         if (onProgress) onProgress({ got: bytes, total: bytes, speed: 0, parts, done: true });
         resolve({ bytes, parts, engine: native ? 'native' : 'python', splits: splitCount });
+      } else if (stalled) {
+        reject(new Error('下载停滞：60 秒没有进度，已中止，重试即可'));
       } else {
         reject(new Error(failed || '下载模块退出码 ' + code));
       }
