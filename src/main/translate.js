@@ -3,9 +3,7 @@
 /**
  * 英文描述 -> 中文。按需翻译 + 本地缓存，不预翻全库。
  *
- * 通道优先级：
- *   1. 设置里填了 DeepL key：走 api-free.deepl.com（免费额度 50 万字符/月，够翻全库）
- *   2. 没有 key：走 MyMemory（匿名约 5000 字符/天，够浏览时随手翻几十个应用）
+ * 通道：本地离线模型优先（localTranslate），拿不到再走 MyMemory 在线兜底。
  *
  * 结果按原文 hash 落盘缓存，同一段永远只翻一次。
  */
@@ -84,20 +82,6 @@ function chunk(text, limit) {
   return out;
 }
 
-async function callDeepL(text, apiKey) {
-  const res = await doFetch('https://api-free.deepl.com/v2/translate', {
-    method: 'POST',
-    headers: {
-      authorization: 'DeepL-Auth-Key ' + apiKey,
-      'content-type': 'application/json'
-    },
-    body: JSON.stringify({ text: [text], source_lang: 'EN', target_lang: 'ZH' })
-  });
-  if (!res.ok) throw new Error('DeepL HTTP ' + res.status);
-  const json = await res.json();
-  return json.translations[0].text;
-}
-
 async function callMyMemory(text) {
   const url =
     'https://api.mymemory.translated.net/get?langpair=en%7Czh-CN&q=' + encodeURIComponent(text);
@@ -142,16 +126,16 @@ function toHtml(text) {
 
 /**
  * @param {string} text 英文原文（可含 HTML）
- * @param {{deepLKey?:string, html?:boolean, onProgress?:Function}} opts
+ * @param {{html?:boolean, onProgress?:Function}} opts
  */
 async function translateText(text, opts = {}) {
   const raw = String(text || '').trim();
   if (!raw) return '';
   if (/[\u4e00-\u9fa5]/.test(raw.slice(0, 200))) return raw; // 本来就是中文
 
-  const engine = opts.deepLKey ? 'deepl' : 'mymemory';
+  const engine = 'mymemory';
   const plain = opts.html ? stripHtml(raw) : raw;
-  const limit = opts.deepLKey ? 4000 : 450;
+  const limit = 450;
   const blocks = chunk(plain, limit);
 
   const done = new Array(blocks.length).fill(null);
@@ -169,7 +153,7 @@ async function translateText(text, opts = {}) {
         continue;
       }
       try {
-        const zh = opts.deepLKey ? await callDeepL(src, opts.deepLKey) : await callMyMemory(src);
+        const zh = await callMyMemory(src);
         done[i] = zh;
         if (cache) cache[k] = zh;
       } catch (err) {
@@ -184,7 +168,7 @@ async function translateText(text, opts = {}) {
   }
 
   // MyMemory 免费额度怕打太急，并发压到 3
-  const workers = opts.deepLKey ? 4 : 3;
+  const workers = 3;
   await Promise.all(Array.from({ length: Math.min(workers, blocks.length) }, worker));
 
   if (cache) persist();

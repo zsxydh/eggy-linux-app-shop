@@ -798,7 +798,6 @@ async function openSourceModal() {
     $('#dl-conn').disabled = !turbo;
   }
   if ($('#proxy-input')) $('#proxy-input').value = settings.proxy || '';
-  if ($('#deepl-key')) $('#deepl-key').value = settings.deepLKey || '';
   if ($('#auto-tr')) $('#auto-tr').checked = settings.autoTranslate !== false;
   if ($('#opt-tray')) $('#opt-tray').checked = settings.trayResident !== false;
   if ($('#opt-notify')) $('#opt-notify').checked = settings.notifyUpdates !== false;
@@ -1019,10 +1018,30 @@ if (__autoTr) __autoTr.addEventListener('change', (e) => {
     toast('已改为直连');
   });
 
-  $('#deepl-save').addEventListener('click', async () => {
-    const key = $('#deepl-key').value.trim();
-    await window.api.settingsSet({ deepLKey: key });
-    toast(key ? '已换上 DeepL 通道' : '已改回免费通道（每天额度有限）');
+  const envOut = $('#env-out');
+  $('#env-check')?.addEventListener('click', async () => {
+    if (!envOut) return;
+    envOut.textContent = '检测中…';
+    const r = await window.api.checkEnv();
+    if (!r || !r.ok) {
+      envOut.textContent = (r && r.error) || '检测失败';
+      return;
+    }
+    const miss = Array.isArray(r.missing) ? r.missing : [];
+    envOut.textContent = miss.length
+      ? '缺少：' + miss.join(' ') + '\n对应软件包：' + (r.packages || []).join(' ')
+      : '基础工具都在，不缺东西';
+    $('#env-fix')?.classList.toggle('hidden', !miss.length);
+  });
+  $('#env-fix')?.addEventListener('click', async () => {
+    if (!envOut) return;
+    const r0 = await window.api.checkEnv();
+    const pkgs = (r0 && r0.packages) || [];
+    if (!pkgs.length) return;
+    envOut.textContent = '正在补装：' + pkgs.join(' ') + ' …（会弹授权窗口）';
+    const r = await window.api.ensureDeps(pkgs);
+    envOut.textContent = r && r.ok ? '已装好：' + pkgs.join(' ') : ((r && (r.error || r.hint)) || '补装失败');
+    if (r && r.ok) $('#env-fix')?.classList.add('hidden');
   });
 
   const warpOut = $('#warp-out');

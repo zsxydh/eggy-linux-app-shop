@@ -143,19 +143,21 @@
         </div>
         <div class="turbo">
           <label class="turbo-head">
+            <span>依赖自检</span>
+            <em>精简系统常常没 curl / wget，用到时现场补装</em>
+          </label>
+          <div class="warp-row">
+            <button class="btn" id="env-check">检测</button>
+            <button class="btn primary hidden" id="env-fix">一键补装</button>
+          </div>
+          <pre class="warp-out" id="env-out">点检测看看缺什么</pre>
+        </div>
+        <div class="turbo">
+          <label class="turbo-head">
             <span>描述翻译</span>
-            <em>只翻描述，不动名称。留空走免费通道，量小但够用</em>
+            <em>只翻描述，不动名称，走免费通道</em>
           </label>
           <label class="autotr-row"><input type="checkbox" id="auto-tr" /><span>自动翻译应用描述（滚动到可见才翻译）</span></label>
-          <div class="api-row">
-            <input
-              class="src-custom show"
-              id="deepl-key"
-              placeholder="DeepL Free Key（可选，50 万字符/月）"
-              spellcheck="false"
-            />
-            <button class="btn" id="deepl-save">保存</button>
-          </div>
         </div>
         <div class="turbo">
           <label class="turbo-head">

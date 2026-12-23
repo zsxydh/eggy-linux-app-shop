@@ -387,6 +387,17 @@ ipcMain.handle('env:info', () => ({
 
 ipcMain.handle('sys:probe', async () => installer.probe());
 ipcMain.handle('sys:tools', async () => installer.detectTools());
+ipcMain.handle('sys:checkEnv', async () => installer.checkEnv());
+ipcMain.handle('sys:ensureDeps', async (event, pkgs) => {
+  const log = (text) => {
+    if (!event.sender.isDestroyed()) event.sender.send('install:log', String(text));
+  };
+  try {
+    return await installer.ensureDeps(pkgs, log);
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err) };
+  }
+});
 
 ipcMain.handle('sys:install', async (event, item) => {
   const log = (text) => {
@@ -577,16 +588,13 @@ const WARP_ALLOWED = new Set([
   'tunnel stats'
 ]);
 
-ipcMain.handle('warp:install', async () => {
+ipcMain.handle('warp:install', async (event) => {
   if (process.platform !== 'linux') {
     return { ok: false, out: 'Cloudflare WARP 只能在 Linux 上安装，当前系统是 ' + process.platform + '。' };
   }
-  const script = [
-    'curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg',
-    'echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(lsb_release -cs) main" > /etc/apt/sources.list.d/cloudflare-client.list',
-    'apt-get update',
-    'DEBIAN_FRONTEND=noninteractive apt-get install -y cloudflare-warp'
-  ].join(' && ');
+  const log = (t) => {
+    if (event && event.sender && !event.sender.isDestroyed()) event.sender.send('install:log', String(t));
+  };
   const run = (cmd, args) => new Promise((resolve) => {
     execFile(cmd, args, { timeout: 900000, maxBuffer: 8 << 20 }, (err, stdout, stderr) => {
       const out = [stdout, stderr].filter(Boolean).join('\n').trim();
@@ -594,9 +602,48 @@ ipcMain.handle('warp:install', async () => {
       else resolve({ ok: true, out: out || '安装完成' });
     });
   });
-  if (fs.existsSync('/usr/bin/pkexec')) return run('pkexec', ['bash', '-c', script]);
-  if (fs.existsSync('/usr/bin/sudo')) return run('sudo', ['-n', 'bash', '-c', script]);
-  return { ok: false, out: '没有找到 pkexec 或 sudo，请用 root 手动执行安装命令。' };
+
+  // 公钥直接用 Electron/Node 的 fetch 抓，不走 curl —— 精简系统上 curl 常常没装，
+  // 管道一空 gpg 就会报「找不到有效的 openpgp 数据」。
+  log('› 下载 Cloudflare WARP 公钥\n');
+  let key;
+  try {
+    const res = await require('electron').net.fetch('https://pkg.cloudflareclient.com/pubkey.gpg', {
+      headers: { 'user-agent': 'AppDock' }
+    });
+    if (!res.ok) return { ok: false, out: '下载 WARP 公钥失败：HTTP ' + res.status };
+    key = Buffer.from(await res.arrayBuffer());
+  } catch (e) {
+    return { ok: false, out: '下载 WARP 公钥失败：' + String((e && e.message) || e) };
+  }
+  if (!key || !key.length) return { ok: false, out: 'WARP 公钥内容为空，检查网络或代理' };
+
+  const tmpKey = path.join(require('node:os').tmpdir(), 'cloudflare-warp-key.gpg');
+  fs.writeFileSync(tmpKey, key);
+
+  let codename = '';
+  try {
+    const osr = fs.readFileSync('/etc/os-release', 'utf8');
+    const m = osr.match(/^VERSION_CODENAME=(.*)$/m);
+    if (m) codename = m[1].trim().replace(/^["']|["']$/g, '');
+  } catch (_) {}
+  if (!codename) codename = 'stable';
+
+  const script = [
+    `install -m 0644 '${tmpKey.replace(/'/g, "'\\''")}' /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg`,
+    `printf '%s\\n' 'deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ ${codename} main' > /etc/apt/sources.list.d/cloudflare-client.list`,
+    'apt-get update',
+    'DEBIAN_FRONTEND=noninteractive apt-get install -y cloudflare-warp'
+  ].join(' && ');
+
+  log('› 写入签名并安装 cloudflare-warp\n');
+  let r;
+  if (fs.existsSync('/usr/bin/pkexec')) r = await run('pkexec', ['bash', '-c', script]);
+  else if (fs.existsSync('/usr/bin/sudo')) r = await run('sudo', ['-n', 'bash', '-c', script]);
+  else return { ok: false, out: '没有找到 pkexec 或 sudo，请用 root 手动执行安装。' };
+
+  try { fs.unlinkSync(tmpKey); } catch (_) {}
+  return r;
 });
 
 ipcMain.handle('warp:run', async (_e, cmd) => {
@@ -647,7 +694,6 @@ ipcMain.handle('translate:text', async (_e, text, isHtml) => {
   const s = readSettings();
   try {
     const zh = await translate.translateText(String(text || ''), {
-      deepLKey: String(s.deepLKey || '').trim(),
       html: Boolean(isHtml)
     });
     return { ok: true, zh };
