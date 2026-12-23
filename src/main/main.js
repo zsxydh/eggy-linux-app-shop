@@ -442,7 +442,8 @@ ipcMain.handle('module:status', async () => {
     cap: info.cap,
     python: info.python,
     script: info.script,
-    reason: info.reason
+    reason: info.reason,
+    lastEngine: process.env.APPDOCK_LAST_ENGINE || ''
   };
 });
 

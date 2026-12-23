@@ -231,7 +231,7 @@ async function installAppImage(item, log, connections = 0, signal) {
   log(`› 下载到 ${dest}\n`);
 
   let lastLog = 0;
-  const { bytes, parts, seconds } = await downloader.download(item.install.appimage, dest, {
+  const { bytes, parts, seconds, engine } = await downloader.download(item.install.appimage, dest, {
     connections,
     signal,
     onProgress: (p) => {
@@ -241,11 +241,11 @@ async function installAppImage(item, log, connections = 0, signal) {
       lastLog = now;
       const pct = p.total ? `${Math.floor((p.got / p.total) * 100)}%` : '';
       const mb = `${(p.got / 1048576).toFixed(1)}${p.total ? `/${(p.total / 1048576).toFixed(1)}` : ''} MB`;
-      log(`   ${pct} ${mb}  ${p.speed.toFixed(2)} MB/s  ${p.parts} 连接\n`);
+      log(`   [${engine === 'python' ? 'py' : 'js'}] ${pct} ${mb}  ${p.speed.toFixed(2)} MB/s  ${p.parts} 连接\n`);
     }
   });
 
-  log(`✓ 下载完成 ${(bytes / 1048576).toFixed(1)} MB，${parts} 连接，${seconds.toFixed(1)} 秒，均速 ${(bytes / 1048576 / seconds).toFixed(2)} MB/s\n`);
+  log(`✓ 下载完成 ${(bytes / 1048576).toFixed(1)} MB，${parts} 连接，${seconds.toFixed(1)} 秒，均速 ${(bytes / 1048576 / seconds).toFixed(2)} MB/s${engine === 'python' ? '（模块引擎）' : ''}\n`);
   fs.chmodSync(dest, 0o755);
 
   if (item.install.appimageDesktop) {
@@ -290,7 +290,7 @@ async function installDeb(item, log, connections = 0, signal) {
       lastLog = now;
       const pct = p.total ? `${Math.floor((p.got / p.total) * 100)}%` : '';
       const mb = `${(p.got / 1048576).toFixed(1)}${p.total ? `/${(p.total / 1048576).toFixed(1)}` : ''} MB`;
-      log(`   ${pct} ${mb}  ${p.speed.toFixed(2)} MB/s  ${p.parts} 连接\n`);
+      log(`   [${engine === 'python' ? 'py' : 'js'}] ${pct} ${mb}  ${p.speed.toFixed(2)} MB/s  ${p.parts} 连接\n`);
     }
   });
 
