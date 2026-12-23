@@ -1123,22 +1123,63 @@ if (__autoTr) __autoTr.addEventListener('change', (e) => {
     pushLog(res && res.ok ? '\n✓ WARP 安装完成\n' : `\n✗ ${(res && res.out) || '安装失败'}\n`);
   });
 
-  const warpRun = async (cmd, title) => {
-    resetConsole(title || ('warp-cli ' + cmd));
-    const res = await window.api.warpRun(cmd);
-    warpShow(res);
+  // WARP 一律只报成功/失败，原始输出留在下面的命令行里
+  const warpFailHint = '失败 · 打开下方命令行看详情，看不懂可以问大飞鱼';
+  const warpReport = (res, okText, failText) => {
+    if (res && res.ok) {
+      pushLog('✓ ' + (okText || '成功') + '\n');
+      toast(okText || '成功');
+    } else {
+      pushLog('✗ ' + ((res && res.out) || '失败') + '\n');
+      toast(failText || warpFailHint);
+    }
   };
 
-  $('#warp-status').addEventListener('click', () => warpRun('status', '查询 WARP 状态'));
-  $('#warp-register').addEventListener('click', () => warpRun('registration new', '注册 WARP 设备'));
-  $('#warp-version').addEventListener('click', async () => {
-    resetConsole('WARP 版本');
-    const res = await window.api.warpVersion();
-    warpShow(res);
-    if (res && res.ok) pushLog('\n' + res.out + '\n');
+  $('#warp-detect')?.addEventListener('click', async () => {
+    resetConsole('检测 WARP');
+    const r = await window.api.warpDetect();
+    if (r && r.installed) {
+      pushLog('路径：' + r.path + '\n');
+      pushLog('版本：' + (r.version || '未知') + '\n');
+      const box = $('#warp-out');
+      if (box) box.textContent = r.version ? 'warp-cli ' + r.version : 'warp-cli 已安装，版本未知';
+      toast(r.version ? '检测成功 · 版本 ' + r.version : '检测成功 · 版本未知');
+    } else {
+      pushLog('未检测到 warp-cli\n');
+      const box = $('#warp-out');
+      if (box) box.textContent = 'warp-cli：未安装';
+      toast('未找到 warp-cli，可点「安装 WARP」');
+    }
   });
 
-  // 一条龙开代理：切 proxy 模式 → 定端口 → connect → 把地址填进代理框并存下来
+  $('#warp-status')?.addEventListener('click', async () => {
+    resetConsole('查询 WARP 状态');
+    const r = await window.api.warpStatus();
+    if (r && r.ok) {
+      const txt = r.connected ? '成功 · 已连接' : '成功 · 未连接';
+      pushLog('✓ ' + (r.text || txt) + '\n');
+      toast(txt);
+      const box = $('#warp-out');
+      if (box) box.textContent = r.connected ? 'WARP：已连接' : 'WARP：未连接';
+    } else {
+      pushLog('✗ ' + ((r && r.text) || '查询失败') + '\n');
+      toast(warpFailHint);
+    }
+  });
+
+  $('#warp-register')?.addEventListener('click', async () => {
+    resetConsole('注册 WARP 设备');
+    const r = await window.api.warpRegister();
+    if (r && r.ok) {
+      pushLog('✓ 注册成功' + (r.account ? '（账号类型 ' + r.account + '）' : '') + '\n');
+      toast('成功 · 设备已注册');
+    } else {
+      pushLog('✗ ' + ((r && r.text) || '注册失败') + '\n');
+      toast(warpFailHint);
+    }
+  });
+
+  // 一条龙开本地代理：切 proxy 模式 → 定端口 → connect → 把地址填进代理框并存下来
   $('#warp-on').addEventListener('click', async () => {
     const port = Math.floor(Number($('#warp-port').value)) || 40000;
     resetConsole('开启 WARP 本地代理');
@@ -1149,18 +1190,26 @@ if (__autoTr) __autoTr.addEventListener('change', (e) => {
       if ($('#turbo-toggle')) $('#turbo-toggle').checked = false;
       if ($('#dl-conn')) $('#dl-conn').disabled = true;
       if ($('#warp-port')) $('#warp-port').value = String(res.port);
-      toast('已开本地代理 ' + res.proxy);
+      const box = $('#warp-out');
+      if (box) box.textContent = '本地代理：' + res.proxy;
+      toast('成功 · 本地代理 ' + res.proxy);
     } else {
-      toast((res && res.out) || '开启失败');
+      toast(warpFailHint);
     }
   });
 
   $('#warp-off').addEventListener('click', async () => {
     resetConsole('关闭 WARP 本地代理');
     const res = await window.api.warpProxyOff();
-    await window.api.settingsSet({ proxy: '' });
-    if ($('#proxy-input')) $('#proxy-input').value = '';
-    toast(res && res.ok ? '已关闭代理，恢复直连' : '关闭失败');
+    if (res && res.ok) {
+      await window.api.settingsSet({ proxy: '' });
+      if ($('#proxy-input')) $('#proxy-input').value = '';
+      const box = $('#warp-out');
+      if (box) box.textContent = 'WARP：未连接';
+      toast('成功 · 已恢复直连');
+    } else {
+      toast(warpFailHint);
+    }
   });
 
   $('#src-test-all')?.addEventListener('click', () => {});

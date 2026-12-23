@@ -693,12 +693,10 @@ const WARP_ALLOWED = new Set([
   'registration new',
   'registration show',
   'registration delete',
-  'mode warp',
-  'mode doh',
-  'mode warp+doh',
   'mode proxy',
   'proxy port',
-  'tunnel stats'
+  'tunnel stats',
+  'certs'
 ]);
 
 ipcMain.handle('warp:install', async (event) => {
@@ -759,100 +757,151 @@ ipcMain.handle('warp:install', async (event) => {
   return r;
 });
 
+// Cloudflare WARP 的 CLI：Windows 装在 Program Files，Linux 在 PATH 里
+function warpBin() {
+  if (process.platform === 'win32') {
+    const p = path.join(process.env['ProgramFiles'] || 'C:\\Program Files', 'Cloudflare', 'Cloudflare WARP', 'warp-cli.exe');
+    if (fs.existsSync(p)) return p;
+  }
+  return 'warp-cli';
+}
+
+function warpInstalled() {
+  const bin = warpBin();
+  if (bin === 'warp-cli') return true; // 交给 spawn 自己报 ENOENT
+  return fs.existsSync(bin);
+}
+
+/**
+ * 统一跑 warp-cli。
+ * --accept-tos 是全局选项，必须顶在子命令前面；只读命令也带上没有副作用。
+ */
+function warpExec(args, opts = {}) {
+  const { log, accept = true, timeout = 60000 } = opts;
+  const finalArgs = accept ? ['--accept-tos', ...args] : args;
+  if (log) log('$ warp-cli ' + finalArgs.join(' ') + '\n');
+  return new Promise((resolve) => {
+    let out = '';
+    let child;
+    try {
+      child = spawn(warpBin(), finalArgs, { env: { ...process.env, LC_ALL: 'C.UTF-8' }, windowsHide: true });
+    } catch (err) {
+      resolve({ ok: false, out: String((err && err.message) || err) });
+      return;
+    }
+    let settled = false;
+    const finish = (r) => {
+      if (settled) return;
+      settled = true;
+      resolve(r);
+    };
+    const push = (buf) => {
+      const s = buf.toString();
+      out += s;
+      if (log) log(s.endsWith('\n') ? s : s + '\n');
+    };
+    child.stdout.on('data', push);
+    child.stderr.on('data', push);
+    child.on('error', (err) => finish({ ok: false, out: String(err.message) }));
+    const timer = setTimeout(() => {
+      try {
+        child.kill();
+      } catch (_) {}
+    }, timeout);
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      finish({ ok: code === 0, out: out.trim() });
+    });
+  });
+}
+
+// warp-cli 2026.9.4083.0 → 2026.9.4083.0
+function parseWarpVersion(out) {
+  const s = String(out || '');
+  const m = s.match(/warp-cli\s+v?(\d[\w.\-]*)/i) || s.match(/(\d+\.\d+\.\d+[\w.\-]*)/);
+  return m ? m[1] : '';
+}
+
+ipcMain.handle('warp:detect', async () => {
+  if (!warpInstalled()) {
+    return { ok: false, installed: false, path: warpBin(), version: '', raw: '未检测到 warp-cli' };
+  }
+  const r = await warpExec(['--version'], { accept: false, timeout: 20000 });
+  const version = parseWarpVersion(r.out);
+  return {
+    ok: Boolean(version),
+    installed: true,
+    path: warpBin(),
+    version,
+    raw: r.out
+  };
+});
+
+ipcMain.handle('warp:version', async () => {
+  const r = await warpExec(['--version'], { accept: false, timeout: 20000 });
+  return { ok: Boolean(parseWarpVersion(r.out)), version: parseWarpVersion(r.out), raw: r.out };
+});
+
 ipcMain.handle('warp:run', async (event, cmd) => {
   const c = String(cmd || '').trim();
-  // proxy port 后面允许带数字
   const portMatch = c.match(/^proxy port (\d{1,5})$/);
   const label = portMatch ? 'proxy port' : c;
   if (!WARP_ALLOWED.has(label)) return { ok: false, out: '不允许的命令' };
   const args = portMatch ? ['proxy', 'port', portMatch[1]] : c.split(/\s+/);
-  // --accept-tos 是 warp-cli 的全局选项，必须写在子命令前面，
-  // 挂在 registration new 后面会被当成未知参数拒掉
-  if (c === 'registration new') args.unshift('--accept-tos');
-
   const log = (t) => {
     if (event && event.sender && !event.sender.isDestroyed()) event.sender.send('install:log', String(t));
   };
-  log(`$ warp-cli ${args.join(' ')}\n`);
-
-  return await new Promise((resolve) => {
-    let out = '';
-    let child;
-    try {
-      child = spawn('warp-cli', args, { env: { ...process.env, LC_ALL: 'C.UTF-8' } });
-    } catch (err) {
-      return resolve({ ok: false, out: String((err && err.message) || err) });
-    }
-    const push = (buf) => {
-      const s = buf.toString();
-      out += s;
-      log(s);
-    };
-    child.stdout.on('data', push);
-    child.stderr.on('data', push);
-    child.on('error', (err) => resolve({ ok: false, out: out || String(err.message) }));
-    child.on('close', (code) => resolve({ ok: code === 0, out: out.trim() || '无输出' }));
-  });
+  return warpExec(args, { log });
 });
 
-ipcMain.handle('warp:port', async (_e, port) => {
-  const p = Math.max(1, Math.min(65535, Math.floor(Number(port) || 40000)));
-  return new Promise((resolve) => {
-    execFile('warp-cli', ['proxy', 'port', String(p)], { timeout: 20000 }, (err, stdout, stderr) => {
-      const out = String(stdout || '').trim() || String(stderr || '').trim();
-      resolve({ ok: !err, out, port: p });
-    });
-  });
+// 状态只回一句话，不把原文甩给用户
+ipcMain.handle('warp:status', async (event) => {
+  const log = (t) => {
+    if (event && event.sender && !event.sender.isDestroyed()) event.sender.send('install:log', String(t));
+  };
+  const r = await warpExec(['status'], { log });
+  const text = String(r.out || '');
+  const connected = /status update:\s*connected/i.test(text) && !/disconnect/i.test(text);
+  if (/unable to connect|failed|error/i.test(text) && !/status update/i.test(text)) {
+    return { ok: false, connected: false, text: text || '查询失败' };
+  }
+  return { ok: r.ok, connected, text: text || '无输出' };
 });
 
-ipcMain.handle('warp:version', async () => {
-  return new Promise((resolve) => {
-    execFile('warp-cli', ['--version'], { timeout: 15000 }, (err, stdout, stderr) => {
-      const out = String(stdout || stderr || '').trim();
-      resolve({ ok: !err, out: out || '未检测到 warp-cli' });
-    });
-  });
+// 注册设备：成功就报账号类型，失败交给上层统一提示
+ipcMain.handle('warp:register', async (event) => {
+  const log = (t) => {
+    if (event && event.sender && !event.sender.isDestroyed()) event.sender.send('install:log', String(t));
+  };
+  const r = await warpExec(['registration', 'new'], { log, timeout: 120000 });
+  const text = String(r.out || '');
+  const ok = r.ok || /success|already registered|account/i.test(text);
+  let account = '';
+  if (ok) {
+    const info = await warpExec(['registration', 'show'], { log });
+    const m = String(info.out || '').match(/account type:\s*(\S+)/i);
+    if (m) account = m[1];
+  }
+  return { ok, account, text };
 });
 
-// 一条龙：切 proxy 模式 → 定端口 → 连上。端口留空就用 40000
+// 一条龙开本地代理。只用 mode proxy，绝不碰 mode warp（那是全局，会把整台机器的流量都卷进去）
 ipcMain.handle('warp:proxyOn', async (event, port) => {
   const log = (t) => {
     if (event && event.sender && !event.sender.isDestroyed()) event.sender.send('install:log', String(t));
   };
   const p = Math.max(1, Math.min(65535, Math.floor(Number(port) || 40000)));
-  const steps = [
-    ['mode', 'proxy'],
-    ['proxy', 'port', String(p)],
-    ['connect']
-  ];
-  for (const args of steps) {
-    log(`$ warp-cli ${args.join(' ')}\n`);
-    const ok = await new Promise((resolve) => {
-      let buf = '';
-      let child;
-      try {
-        child = spawn('warp-cli', args, { env: { ...process.env, LC_ALL: 'C.UTF-8' } });
-      } catch (err) {
-        log(String((err && err.message) || err) + '\n');
-        return resolve(false);
-      }
-      const push = (b) => {
-        const s = b.toString();
-        buf += s;
-        log(s.endsWith('\n') ? s : s + '\n');
-      };
-      child.stdout.on('data', push);
-      child.stderr.on('data', push);
-      child.on('error', (err) => {
-        log(String(err.message) + '\n');
-        resolve(false);
-      });
-      child.on('close', (code) => resolve(code === 0));
-    });
-    // 只有 connect 失败才真算失败，前两步的「已经是这个值」不算错
-    if (!ok && args[0] === 'connect') {
-      return { ok: false, port: p, out: '连接失败' };
-    }
+  const mode = await warpExec(['mode', 'proxy'], { log });
+  if (!mode.ok && !/success|already/i.test(mode.out)) {
+    return { ok: false, port: p, out: mode.out || '切换 proxy 模式失败' };
+  }
+  const setPort = await warpExec(['proxy', 'port', String(p)], { log });
+  if (!setPort.ok && !/success|already/i.test(setPort.out)) {
+    return { ok: false, port: p, out: setPort.out || '设置代理端口失败' };
+  }
+  const conn = await warpExec(['connect'], { log });
+  if (!conn.ok && !/success|already|connected/i.test(conn.out)) {
+    return { ok: false, port: p, out: conn.out || '连接失败' };
   }
   log(`✓ 本地代理已开：socks5://127.0.0.1:${p}\n`);
   return { ok: true, port: p, proxy: `socks5://127.0.0.1:${p}` };
@@ -862,29 +911,10 @@ ipcMain.handle('warp:proxyOff', async (event) => {
   const log = (t) => {
     if (event && event.sender && !event.sender.isDestroyed()) event.sender.send('install:log', String(t));
   };
-  log('$ warp-cli disconnect\n');
-  return new Promise((resolve) => {
-    let buf = '';
-    let child;
-    try {
-      child = spawn('warp-cli', ['disconnect'], { env: { ...process.env, LC_ALL: 'C.UTF-8' } });
-    } catch (err) {
-      log(String((err && err.message) || err) + '\n');
-      return resolve({ ok: false, out: String((err && err.message) || err) });
-    }
-    const push = (b) => {
-      const s = b.toString();
-      buf += s;
-      log(s.endsWith('\n') ? s : s + '\n');
-    };
-    child.stdout.on('data', push);
-    child.stderr.on('data', push);
-    child.on('error', (err) => resolve({ ok: false, out: String(err.message) }));
-    child.on('close', (code) => {
-      log(code === 0 ? '✓ 本地代理已关闭\n' : '✗ 关闭失败\n');
-      resolve({ ok: code === 0, out: buf.trim() });
-    });
-  });
+  const r = await warpExec(['disconnect'], { log });
+  const ok = r.ok || /success|already|disconnected/i.test(r.out);
+  log(ok ? '✓ 本地代理已关闭\n' : '✗ 关闭失败\n');
+  return { ok, out: r.out };
 });
 
 /* ---------------- 翻译 ---------------- */
