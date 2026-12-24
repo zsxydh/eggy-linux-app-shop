@@ -47,6 +47,9 @@ linux:
       StartupNotify: "true"
 
 deb:
+  # xz 压 700MB 要 150 多秒，gz 三十几秒，牺牲的是包体（大约多三成）。
+  # 打包时间从 2 分半降到 40 秒以内，这笔账划算。
+  compression: gz
   depends:
     - libgtk-3-0
     - libnotify4

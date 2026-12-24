@@ -21,17 +21,22 @@ jobs:
 
       # Electron 二进制和 electron-builder 的缓存留在 runner 里，键只跟 lock 文件走，
       # 版本号变了也照样复用，不用每次重新下框架。
-      - name: 缓存 Electron 运行时
+      # pip 和 ccache 也一起带上：M3U8 那套 Python 依赖和 Nuitka 的 .o 都能跨次复用。
+      - name: 缓存 Electron 运行时与 Python 工具链
         uses: actions/cache@v4
         with:
           path: |
             ~/.cache/electron
             ~/.cache/electron-builder
             ~/.npm/_cacache
+            ~/.cache/pip
+            ~/.ccache
           key: ${{ runner.os }}-electron-${{ hashFiles('package-lock.json') }}
           restore-keys: |
             ${{ runner.os }}-electron-
 
+      # 29 秒里绝大部分是解压 442 个包、建 node_modules 目录树，网络早就不是瓶颈了。
+      # node_modules 本身有 700MB（含 devDependencies），缓存它上传下载比现装还慢，不划算。
       - name: 安装依赖
         run: npm install --prefer-offline --no-audit --no-fund
 
@@ -50,9 +55,9 @@ jobs:
       - name: 打包 deb
         run: npx electron-builder --linux deb --publish never
 
-      # Nuitka 编译一次约 100 秒。引擎源码没动就别重编：把产物 eggy-dl 本身缓存起来，
-      # 命中就直接用。ccache 在 Nuitka 下只能看到几次探测调用（scons 走绝对路径绕过 shim），
-      # 实测 Cacheable 0/4，指望它没意义，所以真正的省法是把编好的二进制留下来。
+      # Nuitka 编一次 80–120 秒。引擎源码没动就别重编：把产物 eggy-dl 直接缓存，命中就用。
+      # ccache 也接上了（/usr/lib/ccache 的 shim，实测 Compiled 60 C files using ccache），
+      # 但它只在 key 失效、真需要重编时兜底，命中率取决于 ~/.ccache 有没有被带过来。
       - name: 恢复原生下载器产物
         uses: actions/cache@v4
         with:
@@ -83,7 +88,10 @@ jobs:
           cd ..
           ls -lh dist/
 
-      - name: 上传构建产物
+      # 原来这里还有一步 upload-artifact，把 deb+zip 再往 artifact 存储传一遍（310MB、10 秒），
+      # 而 Release 那边本来就要重新传一次。artifact 只在手动触发时留个调试副本。
+      - name: 上传构建产物（仅手动触发时）
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: appdock-linux
@@ -91,6 +99,8 @@ jobs:
             dist/*.deb
             dist/*.zip
 
+      # 25–30 秒基本是传输时间：一个 283MB 的 deb 要完整上传，
+      # 加上 softprops 会先等 release 按 tag 可被发现（日志里的 retrying 就是这段）。
       - name: 打 tag 时自动发布 Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
