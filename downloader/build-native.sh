@@ -22,11 +22,18 @@ ARGS=(
   --remove-output
 )
 
+# Nuitka 4.x 没有 --enable-ccache，改让 scons 直接用到 ccache shim：
+# Debian/Ubuntu 的 ccache 包会把 gcc/g++ 的包装脚本放进 /usr/lib/ccache。
 if [ "${EGGY_NO_CCACHE:-0}" != "1" ] && command -v ccache >/dev/null 2>&1; then
-  echo "ccache: $(ccache --version | head -1)"
-  ARGS+=(--enable-ccache)
+  if [ -d /usr/lib/ccache ]; then
+    export PATH="/usr/lib/ccache:$PATH"
+  else
+    export CC="ccache ${CC:-gcc}"
+    export CXX="ccache ${CXX:-g++}"
+  fi
+  echo "ccache: $(ccache --version | head -1)（已接入 C 编译）"
 else
-  echo "ccache: 未启用（${EGGY_NO_CCACHE:+EGGY_NO_CCACHE=1 }没有 ccache）"
+  echo "ccache: 未启用"
 fi
 
 # Nuitka 的 python 入口在部分发行版上只有 python3
