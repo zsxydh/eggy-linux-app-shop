@@ -685,6 +685,13 @@ ipcMain.handle('update:install', async (event, url) => {
   try {
     const target = String(url || '');
     if (!/^https:\/\//i.test(target)) return { ok: false, error: '无效的更新地址' };
+    // 顺序固定：先授权 → 再下载 → 再安装 → 装好才重启。
+    // 授权放在下载前面，用户点完就弹出窗口，不会等一百多兆下完才出现。
+    const auth = await installer.ensureAuth(log);
+    if (!auth.ok) {
+      if (!event.sender.isDestroyed()) event.sender.send('install:done', auth);
+      return auth;
+    }
     const r = await installer.installDeb(
       { name: 'eggy 应用商店', install: { deb: 'appdock-update', url: target } },
       log,
@@ -697,6 +704,8 @@ ipcMain.handle('update:install', async (event, url) => {
       // 新包已经落到系统里，直接重启拉起来，省得用户自己关开
       app.relaunch();
       setTimeout(() => app.exit(0), 800);
+    } else if (!event.sender.isDestroyed()) {
+      event.sender.send('install:done', r || { ok: false, error: '更新失败' });
     }
     return r;
   } catch (err) {

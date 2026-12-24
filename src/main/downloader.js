@@ -12,21 +12,43 @@ const py = require('./pyDownloader');
 const userData = () => process.env.APPDOCK_USERDATA || '';
 
 /**
- * 星火 CDN 对同一 IP 的并发连接有硬上限，超了不报错、只是把连接排住，
- * 于是速度从几十兆掉到两三兆，慢分片再被切成更小的片，越切越堵，
- * 最后某个小区间反复失败、整单中止。实测 16 线程 + 512KB 分片最稳，
- * 所以这条域名不走用户的连接数设置，固定按这套参数跑。
+ * 两类源都吃不住几百条连接：星火 CDN 按 IP 限并发，GitHub Release 直接开始
+ * 排队、最后一片常年挂住。它们不报错，只是把连接晾在那儿，表现就是速度掉到
+ * 0 到 2 MB/s、卡在 99% 不动。这两张表里的域名不走用户的连接数设置。
  */
-const SPARK_HOSTS = ['d.spark-app.store'];
-const SPARK_TUNE = { threads: 16, splitKb: 512, accel: false };
-
-function isSpark(url) {
-  try {
-    const host = new URL(String(url)).hostname.toLowerCase();
-    return SPARK_HOSTS.some((h) => host === h || host.endsWith('.' + h));
-  } catch (_) {
-    return false;
+const HOST_TUNES = [
+  {
+    label: '星火源',
+    hosts: ['d.spark-app.store'],
+    threads: 16,
+    splitKb: 512,
+    accel: false
+  },
+  {
+    label: 'GitHub 源',
+    hosts: [
+      'github.com',
+      'objects.githubusercontent.com',
+      'release-assets.githubusercontent.com',
+      'github-releases.githubusercontent.com',
+      'codeload.github.com'
+    ],
+    threads: 32,
+    splitKb: 1024,
+    accel: false
   }
+];
+
+function tuneFor(url) {
+  let host = '';
+  try {
+    host = new URL(String(url)).hostname.toLowerCase();
+  } catch (_) {
+    return null;
+  }
+  return (
+    HOST_TUNES.find((t) => t.hosts.some((h) => host === h || host.endsWith('.' + h))) || null
+  );
 }
 
 // 引擎上限：原生或依赖齐全时 256，未就绪时 0
@@ -67,9 +89,9 @@ function uninstall(dir) {
  * 第一行日志固定写清楚这次是原生还是 python、开了几条连接。
  */
 async function download(url, dest, opts = {}) {
-  const spark = isSpark(url);
-  const want = spark ? SPARK_TUNE.threads : Math.max(0, Math.floor(Number(opts.connections) || 0));
-  const splitKb = spark ? SPARK_TUNE.splitKb : Math.max(64, Math.floor(Number(opts.splitKb) || 64));
+  const tune = tuneFor(url);
+  const want = tune ? tune.threads : Math.max(0, Math.floor(Number(opts.connections) || 0));
+  const splitKb = tune ? tune.splitKb : Math.max(64, Math.floor(Number(opts.splitKb) || 64));
   const info = py.status(userData());
   const say = (t) => {
     if (opts.onLog) opts.onLog(t);
@@ -87,14 +109,14 @@ async function download(url, dest, opts = {}) {
   const threads = want ? Math.max(1, Math.min(want, info.cap)) : 1;
   say(
     `[py] Ghost 引擎 · ${threads} 线程 · ${info.mode === 'native' ? '原生' : info.python}` +
-      (spark ? ` · 星火源固定 ${threads}/${splitKb}KB` : '') +
+      (tune ? ` · ${tune.label}固定 ${threads}/${splitKb}KB` : '') +
       '\n'
   );
 
   const r = await py.download(url, dest, {
     threads,
     splitKb,
-    accel: spark ? SPARK_TUNE.accel : true,
+    accel: tune ? tune.accel : true,
     onProgress: opts.onProgress,
     signal: opts.signal,
     userDataDir: userData()

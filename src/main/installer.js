@@ -54,6 +54,25 @@ async function detectTools() {
   return { linux: true, apt, snap, pkexec };
 }
 
+/* ---------------- 提权 ---------------- */
+
+// 更新流程先要一次授权再开始下载：等一百多兆下完才弹窗，用户只会以为卡死了
+async function ensureAuth(log = () => {}) {
+  if (!isLinux) return { ok: false, error: '仅 Linux 可用' };
+  const tools = await detectTools();
+  if (!tools.pkexec) {
+    return {
+      ok: false,
+      error: '缺少 pkexec（polkit）',
+      hint: '请到终端手动执行：sudo apt install ./<文件名>.deb'
+    };
+  }
+  log('› 先请求系统授权，会弹出授权窗口\n');
+  const r = await sh('pkexec', ['true'], log);
+  if (r.code !== 0) return { ok: false, error: '未取得授权，更新已取消' };
+  return { ok: true };
+}
+
 /* ---------------- 依赖自检 ---------------- */
 
 const BIN_TO_PKG = {
@@ -283,14 +302,14 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64) {
   let shortSpace = '';
   let sizeChecked = false;
   let resumeNoted = false;
+  let lastPct = 0;
 
   let lastLog = 0;
-  let dl;
-  try {
-    dl = await downloader.download(url, dest, {
-      connections,
+  const attempt = (conns, sig) =>
+    downloader.download(url, dest, {
+      connections: conns,
       splitKb,
-      signal: merged,
+      signal: sig,
       onLog: log,
       onProgress: (p) => {
         if (p.done) return;
@@ -308,6 +327,7 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64) {
             return;
           }
         }
+        if (p.total) lastPct = Math.floor((p.got / p.total) * 100);
         const now = Date.now();
         if (now - lastLog < 1500 && !p.total) return;
         lastLog = now;
@@ -316,9 +336,27 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64) {
         log(`   [py] ${pct} ${mb}  ${p.speed.toFixed(2)} MB/s  ${p.parts} 连接\n`);
       }
     });
+
+  let dl;
+  try {
+    dl = await attempt(connections, merged);
   } catch (e) {
-    cleanPartial(dest);
-    return { ok: false, method: 'deb', error: shortSpace || String((e && e.message) || e) };
+    const errText = String((e && e.message) || e);
+    // 尾部那一片在多连接下最容易被排队卡死：剩不到一成时改单连接续传补完，
+    // 比整包重下划算，也不会让用户对着 99% 干等。
+    if (!ctrl.signal.aborted && lastPct >= 90) {
+      log(`› 下到 ${lastPct}% 卡住（${errText}），改单连接把尾巴补完\n`);
+      try {
+        dl = await attempt(1, signal || undefined);
+        log('✓ 补尾完成\n');
+      } catch (e2) {
+        cleanPartial(dest);
+        return { ok: false, method: 'deb', error: shortSpace || String((e2 && e2.message) || e2) };
+      }
+    } else {
+      cleanPartial(dest);
+      return { ok: false, method: 'deb', error: shortSpace || errText };
+    }
   }
   const { bytes, parts, seconds, engine } = dl;
 
@@ -516,6 +554,7 @@ module.exports = {
   detectTools,
   checkEnv,
   ensureDeps,
+  ensureAuth,
   install,
   installDeb,
   uninstall,
