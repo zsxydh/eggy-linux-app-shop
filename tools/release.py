@@ -101,9 +101,23 @@ def commit_and_push(version, message, tok):
     say("main 已推送")
 
 
-def push_tag(version, tok):
+def push_tag(version, tok, move=False):
     tag = f"v{version}"
+    head, _, _ = git(["rev-parse", "HEAD"], tok)
     existing, _, _ = git(["tag", "-l", tag], tok)
+    if existing:
+        pointed, _, _ = git(["rev-list", "-n", "1", tag], tok)
+        if pointed.strip() != head.strip():
+            if not move:
+                say(f"!! tag {tag} 已存在且指向 {pointed.strip()[:7]}，不是当前 HEAD {head.strip()[:7]}")
+                say("   要重打就加 --move-tag（会先删远端同名 tag）")
+                raise SystemExit(3)
+            say(f"tag {tag} 原指向 {pointed.strip()[:7]}，先删掉重打")
+            git(["push", remote_url(tok), f":refs/tags/{tag}"], tok, check=False)
+            git(["tag", "-d", tag], tok)
+            existing = ""
+        else:
+            say(f"tag {tag} 已指向当前 HEAD，直接复用")
     if not existing:
         git(["tag", "-a", tag, "-m", f"{tag}"], tok)
     git(["push", remote_url(tok), tag], tok, check=False)
@@ -193,6 +207,7 @@ def main():
     ap.add_argument("--max-minutes", type=float, default=20)
     # 构建大概两分钟，先干等一段再探测：少发请求，也不容易撞限流
     ap.add_argument("--warmup", type=float, default=90)
+    ap.add_argument("--move-tag", action="store_true", help="同名 tag 指向别处时删掉重打")
     args = ap.parse_args()
     version = args.version.lstrip("v")
     tok = token()
@@ -202,7 +217,7 @@ def main():
         bump_version(version)
         msg = args.message or f"chore: 发布 v{version}"
         commit_and_push(version, msg, tok)
-        push_tag(version, tok)
+        push_tag(version, tok, move=args.move_tag)
     else:
         warmup = 0
 
