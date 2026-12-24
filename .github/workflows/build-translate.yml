@@ -1,0 +1,41 @@
+name: build-translate-component
+
+# 本地翻译组件（库 + 模型，三百多兆）单独发一次，跟主应用解耦：
+# 主包瘦身，组件只在用户点「下载」时才拉，而且只发一次不用每次跟着版本走。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  pack:
+    runs-on: ubuntu-22.04
+    env:
+      HF_HOST: https://hf-mirror.com
+      TAG: translate-v1
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: 造组件包
+        run: node tools/make-translate-payload.mjs
+
+      - name: 发到 translate-v1
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          FILE=build/eggy-translate-v1.zip
+          ls -lh "$FILE"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "release 已存在，覆盖资产"
+            gh release upload "$TAG" "$FILE" --clobber
+          else
+            gh release create "$TAG" "$FILE" \
+              --title "本地翻译组件 v1" \
+              --notes "可选组件：@huggingface/transformers + onnxruntime + Xenova/opus-mt-en-zh 量化模型。应用设置里点下载即可，装到家目录 ~/.eggy/components/translate。"
+          fi

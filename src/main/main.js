@@ -8,6 +8,7 @@ const installer = require('./installer');
 const downloader = require('./downloader');
 const { IndexStore } = require('./indexStore');
 const translate = require('./translate');
+const components = require('./components');
 const background = require('./background');
 
 const DATA_FILE = path.join(__dirname, '..', 'data', 'apps.json');
@@ -949,6 +950,56 @@ ipcMain.handle('warp:proxyOff', async (event) => {
   return { ok, out: r.out };
 });
 
+/* ---------------- 可选组件（本地翻译等） ---------------- */
+
+ipcMain.handle('component:status', async () => {
+  try {
+    return { ok: true, list: components.statusAll() };
+  } catch (err) {
+    return { ok: false, list: [], error: String((err && err.message) || err) };
+  }
+});
+
+ipcMain.handle('component:install', async (event, id) => {
+  const log = (text) => {
+    if (!event.sender.isDestroyed()) event.sender.send('install:log', String(text));
+  };
+  let last = 0;
+  const onProgress = (p) => {
+    if (!p || event.sender.isDestroyed()) return;
+    const now = Date.now();
+    if (now - last < 200) return;
+    last = now;
+    event.sender.send('comp:progress', {
+      id: String(id),
+      got: p.got || 0,
+      total: p.total || 0,
+      speed: p.speed || 0
+    });
+  };
+  try {
+    const st = await components.install(String(id), {
+      onLog: log,
+      onProgress,
+      connections: downloadConnections(),
+      splitKb: downloadSplitKb()
+    });
+    return { ok: st.ready, item: st };
+  } catch (err) {
+    const msg = String((err && err.message) || err);
+    log('✗ ' + msg + '\n');
+    return { ok: false, item: components.status(String(id)), error: msg };
+  }
+});
+
+ipcMain.handle('component:remove', async (_e, id) => {
+  try {
+    return { ok: true, item: components.remove(String(id)) };
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err) };
+  }
+});
+
 /* ---------------- 翻译 ---------------- */
 
 ipcMain.handle('translate:text', async (_e, text, isHtml) => {
@@ -961,14 +1012,14 @@ ipcMain.handle('translate:text', async (_e, text, isHtml) => {
   try {
     if (readSettings().autoTranslate !== false) {
       const { translateLocal } = require('./localTranslate');
-      const local = await translateLocal(text, app.getPath('userData'));
+      const local = await translateLocal(text);
       if (local) {
         translate.cacheSet(String(text || ''), local);
         return { ok: true, zh: local, engine: 'local' };
       }
     }
   } catch (_) {
-    /* 本地引擎还没下好模型或加载失败时，静默退回在线通道 */
+    /* 组件没装或加载失败时，静默退回在线通道 */
   }
 
   const s = readSettings();

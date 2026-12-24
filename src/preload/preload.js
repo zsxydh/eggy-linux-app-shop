@@ -48,6 +48,16 @@ contextBridge.exposeInMainWorld('api', {
   themeSync: () => ipcRenderer.sendSync('settings:theme-sync'),
 
   translate: (text, isHtml) => ipcRenderer.invoke('translate:text', text, isHtml),
+
+  // 可选组件：本地翻译那一套库和模型不随主包走
+  componentStatus: () => ipcRenderer.invoke('component:status'),
+  componentInstall: (id) => ipcRenderer.invoke('component:install', id),
+  componentRemove: (id) => ipcRenderer.invoke('component:remove', id),
+  onComponentProgress: (fn) => {
+    const handler = (_e, p) => fn(p);
+    ipcRenderer.on('comp:progress', handler);
+    return () => ipcRenderer.removeListener('comp:progress', handler);
+  },
   warpRun: (cmd) => ipcRenderer.invoke('warp:run', cmd),
   warpInstall: () => ipcRenderer.invoke('warp:install'),
   warpPort: (port) => ipcRenderer.invoke('warp:port', port),

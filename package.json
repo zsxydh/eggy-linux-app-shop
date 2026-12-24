@@ -11,13 +11,13 @@
     "dev": "electron . --dev",
     "pack:linux": "electron-builder --linux AppImage deb",
     "pack:dir": "electron-builder --dir",
-    "verify:data": "node scripts/verify-data.mjs"
+    "verify:data": "node scripts/verify-data.mjs",
+    "translate:payload": "node tools/make-translate-payload.mjs"
   },
   "devDependencies": {
     "electron": "^33.2.0",
-    "electron-builder": "^25.1.8"
-  },
-  "dependencies": {
+    "electron-builder": "^25.1.8",
     "@huggingface/transformers": "^4.3.2"
-  }
+  },
+  "dependencies": {}
 }

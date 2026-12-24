@@ -11,18 +11,19 @@ files:
   - src/**/*
   - downloader/**/*
   - package.json
-  # onnxruntime-node 自带三平台二进制，Linux 包只需要 linux 那份，
-  # win32 + darwin 光这两棵子树就 218MB，dex 体积和打包时间都白担。
-  - '!**/node_modules/onnxruntime-node/bin/napi-v6/win32/**'
-  - '!**/node_modules/onnxruntime-node/bin/napi-v6/darwin/**'
+  # 翻译那一套（transformers + onnxruntime + sharp，四百来兆）已经改成可选组件，
+  # 用户在设置里点了才下到家目录。这里兜一层，别被 node_modules 摸进来。
+  - '!**/node_modules/@huggingface/**'
+  - '!**/node_modules/onnxruntime-node/**'
+  - '!**/node_modules/onnxruntime-web/**'
+  - '!**/node_modules/sharp/**'
+  - '!**/node_modules/@img/**'
 
 asar: true
-# maximum 会把 292MB 全量重压，构建多花好几分钟；normal 出来的包只大一点点
+# maximum 会把整包全量重压，构建多花好几分钟；normal 出来的包只大一点点
 compression: normal
 npmRebuild: false
 asarUnpack:
-  - '**/node_modules/onnxruntime-node/**/*'
-  - '**/node_modules/@huggingface/**/*'
   # 下载模块要从 asar 里整目录拷到用户目录，解包出来更稳
   - 'downloader/**/*'
 

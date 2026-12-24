@@ -19,3 +19,5 @@ __pycache__/
 *.pyc
 
 Ghost-Downloader-3/
+build/translate-payload/
+build/eggy-translate-*.zip

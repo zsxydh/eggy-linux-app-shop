@@ -1,9 +1,10 @@
 'use strict';
 // 翻译跑在独立 worker 线程里，主进程只做消息收发，滑多快都不会卡 UI。
-// 模型：Xenova/opus-mt-en-zh 量化 ONNX，走 hf-mirror.com 首次下载，之后离线。
+// 库和模型都在可选组件 ~/.eggy/components/translate 里，没装就干脆不翻。
 
 const path = require('path');
 const { Worker } = require('worker_threads');
+const components = require('./components');
 
 let worker = null;
 let seq = 0;
@@ -34,9 +35,12 @@ function ensureWorker() {
   return worker;
 }
 
-function translateLocal(text, cacheDir) {
+function translateLocal(text) {
   const src = String(text || '').trim();
   if (!src) return Promise.resolve(null);
+  const st = components.status('translate');
+  // 组件没装就当没有本地翻译，调用方会退到在线通道
+  if (!st.ready) return Promise.resolve(null);
   return new Promise((resolve, reject) => {
     let w;
     try {
@@ -52,7 +56,12 @@ function translateLocal(text, cacheDir) {
       }
     }, 120000);
     pending.set(id, { resolve, reject, timer });
-    w.postMessage({ id, text: src, cacheDir });
+    w.postMessage({
+      id,
+      text: src,
+      entry: components.entryOf('translate'),
+      modelDir: components.modelDirOf('translate')
+    });
   });
 }
 

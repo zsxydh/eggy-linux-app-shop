@@ -818,8 +818,49 @@ async function openSourceModal() {
   if ($('#opt-auto-app')) $('#opt-auto-app').checked = Boolean(settings.autoUpdateApps);
   if ($('#opt-auto-self')) $('#opt-auto-self').checked = Boolean(settings.autoUpdateSelf);
   renderModuleState();
+  renderCompTr();
 }
 
+/* 本地翻译组件：库和模型不随主包发，用户点了才下到家目录 */
+let compTr = null;
+
+function fmtMB(bytes) {
+  return (Number(bytes || 0) / 1048576).toFixed(1);
+}
+
+function renderCompTr() {
+  if (!window.api.componentStatus) return;
+  window.api
+    .componentStatus()
+    .then((r) => {
+      const item = ((r && r.list) || []).find((x) => x.id === 'translate');
+      if (!item) return;
+      compTr = item;
+      const state = $('#comp-tr-state');
+      const bar = $('#comp-tr-bar');
+      const inst = $('#comp-tr-install');
+      const del = $('#comp-tr-remove');
+      if (!state) return;
+      state.classList.remove('on', 'warn');
+      if (bar) bar.classList.add('hidden');
+      if (item.ready) {
+        state.textContent = '已安装 · 占 ' + item.sizeMb + ' MB · 离线可用';
+        state.classList.add('on');
+        if (inst) inst.classList.add('hidden');
+        if (del) del.classList.remove('hidden');
+      } else if (item.installed) {
+        state.textContent = '组件文件不完整，建议删掉重下';
+        state.classList.add('warn');
+        if (inst) inst.classList.remove('hidden');
+        if (del) del.classList.remove('hidden');
+      } else {
+        state.textContent = '未安装 · 下载约 ' + item.downloadMb + ' MB';
+        if (inst) inst.classList.remove('hidden');
+        if (del) del.classList.add('hidden');
+      }
+    })
+    .catch(() => {});
+}
 /* 下载模块状态：决定 #dl-conn 的上限是 256 还是 1 */
 let moduleInfo = { available: false, cap: 1 };
 
@@ -1071,6 +1112,33 @@ if (__autoTr) __autoTr.addEventListener('change', (e) => {
     toast(`分片阈值 ${value} KB`);
   });
 
+  $('#comp-tr-install')?.addEventListener('click', async () => {
+    const bar = $('#comp-tr-bar');
+    resetConsole('下载本地翻译组件');
+    pushLog('从发布页拉取中…\n');
+    if (bar) bar.classList.remove('hidden');
+    const r = await window.api.componentInstall('translate');
+    renderCompTr();
+    toast(r && r.ok ? '本地翻译已就绪，占 ' + r.item.sizeMb + ' MB' : '下载失败，看控制台日志');
+  });
+
+  $('#comp-tr-remove')?.addEventListener('click', async () => {
+    const r = await window.api.componentRemove('translate');
+    renderCompTr();
+    toast(r && r.ok ? '组件已删除，描述改走在线翻译' : '删除失败');
+  });
+
+  if (window.api.onComponentProgress) {
+    window.api.onComponentProgress((p) => {
+      const bar = $('#comp-tr-bar');
+      const state = $('#comp-tr-state');
+      if (!bar || !p || p.id !== 'translate' || !p.total) return;
+      const pct = Math.min(100, (p.got / p.total) * 100);
+      const fill = bar.firstElementChild;
+      if (fill) fill.style.width = pct.toFixed(1) + '%';
+      if (state) state.textContent = '下载中 ' + pct.toFixed(0) + '% · ' + fmtMB(p.got) + '/' + fmtMB(p.total) + ' MB · ' + fmtMB(p.speed) + ' MB/s';
+    });
+  }
   $('#mod-check')?.addEventListener('click', async () => {
     const box = $('#mod-state');
     if (box) box.textContent = '检测中…';
