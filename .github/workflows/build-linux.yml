@@ -84,11 +84,18 @@ jobs:
       - name: 确认 deb 里带了原生引擎
         run: |
           set -e
+          ls -lh downloader/eggy-dl
           DEB=$(ls dist/*.deb | head -n1)
           DATA=$(ar t "$DEB" | grep '^data\.tar' | head -n1)
           echo "检查 $DEB / $DATA"
-          ar p "$DEB" "$DATA" | tar -tf - | grep -E 'downloader/eggy-dl|downloader/ghost/run\.py'
-          ar p "$DEB" "$DATA" | tar -tf - | grep -q 'downloader/eggy-dl' || { echo "deb 里没有 eggy-dl，装了也没法多线程下载"; exit 1; }
+          case "$DATA" in
+            *.gz) FLAGS=-tzf ;;
+            *.xz) FLAGS=-tJf ;;
+            *) FLAGS=-tf ;;
+          esac
+          LIST=$(ar p "$DEB" "$DATA" | tar $FLAGS -)
+          echo "$LIST" | grep -E 'downloader/eggy-dl|downloader/ghost/run\.py' || true
+          echo "$LIST" | grep -q 'downloader/eggy-dl' || { echo "deb 里没有 eggy-dl，装了也没法多线程下载"; exit 1; }
           echo "✓ 原生引擎已进包"
 
       # 下载模块单独打一个 zip，和主包一起挂到同一个 Release
