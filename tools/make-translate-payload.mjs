@@ -85,6 +85,37 @@ for (const plat of ['win32', 'darwin']) {
   console.log('· 删 ' + p);
 }
 
+// Electron 主进程走的是 onnxruntime-node，web 那套（138MB wasm）从来不加载。
+// 删掉之后跑一遍冒烟，真能用才打包，不靠猜。
+step('删掉用不上的 web 运行时');
+const webPkg = path.join(OUT, 'node_modules', 'onnxruntime-web');
+fs.rmSync(webPkg, { recursive: true, force: true });
+console.log('· 删 ' + webPkg);
+
+step('冒烟：离线翻一句');
+const smoke = path.join(OUT, 'smoke.mjs');
+fs.writeFileSync(
+  smoke,
+  `import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const tf = await import(pathToFileURL(path.join(process.cwd(), 'node_modules/@huggingface/transformers/dist/transformers.node.mjs')).href);
+tf.env.cacheDir = path.join(process.cwd(), 'models');
+tf.env.localModelPath = path.join(process.cwd(), 'models');
+tf.env.allowRemoteModels = false;
+tf.env.allowLocalModels = true;
+
+const pipe = await tf.pipeline('translation', 'Xenova/opus-mt-en-zh', { dtype: 'q8' });
+const out = await pipe('A simple text editor for Linux.', { max_new_tokens: 64 });
+const zh = (Array.isArray(out) ? out[0] : out)?.translation_text || '';
+console.log('译出：' + zh);
+if (!zh || !/[\\u4e00-\\u9fff]/.test(zh)) throw new Error('冒烟失败，没译出中文');
+`,
+  'utf8'
+);
+run(process.execPath, [smoke], OUT);
+fs.rmSync(smoke, { force: true });
+
 step('写版本戳');
 fs.writeFileSync(path.join(OUT, '.version'), VERSION, 'utf8');
 
@@ -93,8 +124,25 @@ if (!fs.existsSync(path.join(modelDir, 'config.json'))) {
   throw new Error('模型目录不对，预期 models/Xenova/opus-mt-en-zh/config.json');
 }
 
+for (const part of ['node_modules', 'models']) {
+  const p = path.join(OUT, part);
+  const size = dirSize(p) / 1048576;
+  console.log('· ' + part + '  ' + size.toFixed(1) + ' MB');
+}
+
 step('打包 zip');
 run('zip', ['-r', '-q', '-6', ZIP, '.', '-x', 'package.json', '-x', 'package-lock.json'], OUT);
 
 const mb = (fs.statSync(ZIP).size / 1048576).toFixed(1);
 console.log('\n完成：' + ZIP + '  ' + mb + ' MB');
+
+function dirSize(dir) {
+  let total = 0;
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) total += dirSize(p);
+    else if (e.isFile()) total += fs.statSync(p).size;
+  }
+  return total;
+}
+
