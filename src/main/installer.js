@@ -4,8 +4,6 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const https = require('node:https');
-const http = require('node:http');
 const downloader = require('./downloader');
 
 const isLinux = process.platform === 'linux';
@@ -64,8 +62,6 @@ const BIN_TO_PKG = {
   'apt-get': 'apt',
   pkexec: 'policykit-1',
   dpkg: 'dpkg',
-  curl: 'curl',
-  wget: 'wget',
   unzip: 'unzip',
   tar: 'tar',
   git: 'git'
@@ -137,49 +133,6 @@ async function probe() {
     deb: dpkg.code === 0 ? lines(dpkg.out) : [],
     appimage: listAppImages()
   };
-}
-
-/* ---------------- 下载（含重定向跟随与进度） ---------------- */
-
-function download(url, dest, onLog, onProgress, depth = 0) {
-  return new Promise((resolve, reject) => {
-    if (depth > 8) return reject(new Error('重定向次数过多'));
-    const lib = url.startsWith('https:') ? https : http;
-    const req = lib.get(url, { headers: { 'User-Agent': 'AppDock/0.1' } }, (res) => {
-      const { statusCode, headers } = res;
-      if ([301, 302, 303, 307, 308].includes(statusCode) && headers.location) {
-        res.resume();
-        const next = new URL(headers.location, url).toString();
-        resolve(download(next, dest, onLog, onProgress, depth + 1));
-        return;
-      }
-      if (statusCode !== 200) {
-        res.resume();
-        reject(new Error(`HTTP ${statusCode}`));
-        return;
-      }
-      const total = Number(headers['content-length'] || 0);
-      let received = 0;
-      let lastTick = 0;
-      const file = fs.createWriteStream(dest);
-      res.on('data', (chunk) => {
-        received += chunk.length;
-        const now = Date.now();
-        if (now - lastTick > 220) {
-          lastTick = now;
-          const pct = total ? Math.floor((received / total) * 100) : null;
-          if (onProgress) onProgress(pct, received, total);
-        }
-      });
-      res.pipe(file);
-      file.on('finish', () => file.close(() => resolve({ bytes: received })));
-      file.on('error', reject);
-    });
-    req.on('error', reject);
-    req.setTimeout(60000, () => {
-      req.destroy(new Error('连接超时'));
-    });
-  });
 }
 
 /* ---------------- 安装 ---------------- */

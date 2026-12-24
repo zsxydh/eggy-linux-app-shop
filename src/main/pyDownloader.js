@@ -270,6 +270,22 @@ function uninstall(userDataDir) {
   return refresh(userDataDir);
 }
 
+/* ---------------- 原始事件调试 ---------------- */
+
+const rawDebug = () => process.env.APPDOCK_DL_DEBUG === '1';
+
+function openDebugLog(userDataDir) {
+  if (!rawDebug()) return '';
+  try {
+    const dir = path.join(userDataDir || '.', 'logs');
+    fs.mkdirSync(dir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    return path.join(dir, 'dl-raw-' + stamp + '.jsonl');
+  } catch (_) {
+    return '';
+  }
+}
+
 /**
  * 用引擎下载，onProgress 回调格式与内置引擎一致。
  * 分片阈值 64KB（上游下限）：剩余区间超过 64KB 就允许再切一刀。
@@ -293,6 +309,19 @@ function download(url, dest, opts = {}) {
     // 自动提速会不停把慢分片再切碎，星火那种按 IP 限并发的源上越切越堵
     if (!accel) tail.push('--no-accel');
     const args = native ? tail : [info.script, ...tail];
+    const dbgLog = openDebugLog(userDataDir);
+    const initialRawDebug = rawDebug();
+    const dbg = (s) => {
+      if (!initialRawDebug) return;
+      try {
+        process.stdout.write(s);
+      } catch (_) {}
+      if (dbgLog) {
+        try {
+          fs.appendFileSync(dbgLog, s);
+        } catch (_) {}
+      }
+    };
     let child;
     try {
       child = spawn(native ? info.binary : info.python, args, {
@@ -302,6 +331,16 @@ function download(url, dest, opts = {}) {
       reject(e);
       return;
     }
+
+    // 这一行是自证：跑的是哪个文件、每条参数是什么，一眼能看出走没走引擎
+    dbg(
+      '[dl] ' +
+        (native ? info.binary : info.python) +
+        ' ' +
+        args.map((a) => (/[\s"]/.test(a) ? '"' + a + '"' : a)).join(' ') +
+        '\n'
+    );
+    if (dbgLog) dbg('[dl] raw log: ' + dbgLog + '\n');
 
     let buf = '';
     let parts = threads;
@@ -373,6 +412,12 @@ function download(url, dest, opts = {}) {
       if (s) failed = failed || s;
     });
 
+    // 原样透传，不过滤不改写：解析逻辑照旧走上面的监听器
+    if (initialRawDebug) {
+      child.stdout.on('data', (c) => dbg(c.toString()));
+      child.stderr.on('data', (c) => dbg(c.toString()));
+    }
+
     child.on('error', (e) => {
       clearInterval(watchdog);
       reject(e);
@@ -380,6 +425,7 @@ function download(url, dest, opts = {}) {
     child.on('close', (code) => {
       clearInterval(watchdog);
       if (signal) signal.removeEventListener('abort', onAbort);
+      dbg('[dl] exit ' + code + (code ? ' · ' + (failed || '无错误输出') : '') + '\n');
       if (code === 0) {
         let size = 0;
         try {

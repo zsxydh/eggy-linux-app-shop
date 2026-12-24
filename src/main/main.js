@@ -18,6 +18,14 @@ const DATA_FILE = path.join(__dirname, '..', 'data', 'apps.json');
 app.setPath('userData', path.join(app.getPath('appData'), 'AppDock'));
 const isDev = process.argv.includes('--dev');
 
+// --debug-dl：把引擎的时间戳原始事件原样打到终端并落一份 jsonl，
+// 用来确认到底跑的是哪个二进制、参数是什么、引擎自己报了些什么。
+const isDebugDl = process.argv.includes('--debug-dl') || process.env.APPDOCK_DL_DEBUG === '1';
+if (isDebugDl) {
+  process.env.APPDOCK_DL_DEBUG = '1';
+  console.log('[debug] 下载原始事件已开启：引擎 stdout/stderr 原样输出');
+}
+
 let win = null;
 let catalog = null;
 
