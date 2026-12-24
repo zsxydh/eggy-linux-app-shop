@@ -191,15 +191,24 @@ def main():
     ap.add_argument("-m", "--message", default="")
     ap.add_argument("--only-watch", action="store_true")
     ap.add_argument("--max-minutes", type=float, default=20)
+    # 构建大概两分钟，先干等一段再探测：少发请求，也不容易撞限流
+    ap.add_argument("--warmup", type=float, default=90)
     args = ap.parse_args()
     version = args.version.lstrip("v")
     tok = token()
 
+    warmup = args.warmup
     if not args.only_watch:
         bump_version(version)
         msg = args.message or f"chore: 发布 v{version}"
         commit_and_push(version, msg, tok)
         push_tag(version, tok)
+    else:
+        warmup = 0
+
+    if warmup > 0:
+        say(f"先等 {int(warmup)}s 让构建跑到后半程，再开始探测产物")
+        time.sleep(warmup)
 
     ok = watch(version, max_minutes=args.max_minutes)
     if ok:
