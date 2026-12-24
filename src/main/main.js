@@ -66,7 +66,7 @@ function createWindow() {
     frame: false,
     skipTaskbar: shotMode,
     // 鎴浘鏃舵妸绐楀彛鎸埌灞忓箷澶栵細鍙鎵嶄細鍚堟垚 fixed 娴眰锛屼絾浜哄湪灞忓箷涓婄湅涓嶅埌
-    ...(shotMode ? { x: -4000, y: -4000 } : {}),
+    ...(shotMode ? { x: -4000, y: -4000, focusable: false } : {}),
     icon: path.join(__dirname, '..', '..', 'build', 'icon.png'),
     transparent: true,
     hasShadow: false,
@@ -255,7 +255,17 @@ app.whenReady().then(() => {
   const miss = need.filter((k) => typeof installer[k] !== 'function');
   if (miss.length) console.error('[appdock] installer 缺少导出：' + miss.join(', '));
   const minfo = downloader.moduleStatus();
-  console.log('[appdock] 下载模块：' + (minfo.available ? '就绪，上限 ' + minfo.cap : '未就绪（' + minfo.reason + '），上限 ' + minfo.cap));
+  if (!minfo.installed) {
+    // 引擎现在只能从这里加载，随包带着就顺手铺好，别等用户点按钮
+    try {
+      const after = downloader.install(app.getPath('userData'));
+      console.log('[appdock] 已自动释放下载引擎：' + (after.available ? '就绪' : after.reason));
+    } catch (err) {
+      console.error('[appdock] 自动释放下载引擎失败：' + String((err && err.message) || err));
+    }
+  }
+  const ready = downloader.moduleStatus();
+  console.log('[appdock] 下载引擎：' + (ready.available ? (ready.mode === 'native' ? '原生，上限 ' : 'python，上限 ') + ready.cap : '未就绪（' + ready.reason + '）'));
 
   const settings = readSettings();
   translate.init(app.getPath('userData'));
@@ -645,8 +655,10 @@ async function checkSelfUpdate() {
 function downloadConnections() {
   const s = readSettings();
   if (!s.turbo) return 0;
+  const top = downloader.cap();
+  if (!top) return 0;
   const want = Math.floor(Number(s.downloadConnections) || 0) || 128;
-  return Math.max(1, Math.min(downloader.cap(), want));
+  return Math.max(1, Math.min(top, want));
 }
 
 // 分片阈值：剩余区间超过这个大小才允许再切一刀，上游下限 64KB

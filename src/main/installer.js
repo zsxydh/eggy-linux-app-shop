@@ -242,11 +242,11 @@ async function installAppImage(item, log, connections = 0, signal, splitKb = 64)
       lastLog = now;
       const pct = p.total ? `${Math.floor((p.got / p.total) * 100)}%` : '';
       const mb = `${(p.got / 1048576).toFixed(1)}${p.total ? `/${(p.total / 1048576).toFixed(1)}` : ''} MB`;
-      log(`   [${engine === 'python' ? 'py' : 'js'}] ${pct} ${mb}  ${p.speed.toFixed(2)} MB/s  ${p.parts} 连接\n`);
+      log(`   [py] ${pct} ${mb}  ${p.speed.toFixed(2)} MB/s  ${p.parts} 连接\n`);
     }
   });
 
-  log(`✓ 下载完成 ${(bytes / 1048576).toFixed(1)} MB，${parts} 连接，${seconds.toFixed(1)} 秒，均速 ${(bytes / 1048576 / seconds).toFixed(2)} MB/s${engine === 'python' ? '（模块引擎）' : ''}\n`);
+  log(`✓ 下载完成 ${(bytes / 1048576).toFixed(1)} MB，${parts} 连接，${seconds.toFixed(1)} 秒，均速 ${(bytes / 1048576 / seconds).toFixed(2)} MB/s${engine === 'native' ? '（原生引擎）' : '（Python 引擎）'}\n`);
   fs.chmodSync(dest, 0o755);
 
   if (item.install.appimageDesktop) {
@@ -292,11 +292,11 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64) {
       lastLog = now;
       const pct = p.total ? `${Math.floor((p.got / p.total) * 100)}%` : '';
       const mb = `${(p.got / 1048576).toFixed(1)}${p.total ? `/${(p.total / 1048576).toFixed(1)}` : ''} MB`;
-      log(`   [${engine === 'python' ? 'py' : 'js'}] ${pct} ${mb}  ${p.speed.toFixed(2)} MB/s  ${p.parts} 连接\n`);
+      log(`   [py] ${pct} ${mb}  ${p.speed.toFixed(2)} MB/s  ${p.parts} 连接\n`);
     }
   });
 
-  log(`✓ 下载完成 ${(bytes / 1048576).toFixed(1)} MB，${parts} 连接，${seconds.toFixed(1)} 秒，均速 ${(bytes / 1048576 / Math.max(0.1, seconds)).toFixed(2)} MB/s${engine === 'python' ? '（模块引擎）' : ''}\n`);
+  log(`✓ 下载完成 ${(bytes / 1048576).toFixed(1)} MB，${parts} 连接，${seconds.toFixed(1)} 秒，均速 ${(bytes / 1048576 / Math.max(0.1, seconds)).toFixed(2)} MB/s${engine === 'native' ? '（原生引擎）' : '（Python 引擎）'}\n`);
   // 先看包里声明的依赖，能提前告诉用户这包装不装得了
   let depends = '';
   try {

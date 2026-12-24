@@ -840,14 +840,11 @@ function renderModuleState() {
         const eng =
           moduleInfo.lastEngine === 'py'
             ? ' · 上次下载走 py 引擎'
-            : moduleInfo.lastEngine === 'js'
-              ? ' · 上次下载走 js 引擎'
-              : moduleInfo.lastEngine === 'js(fallback)'
-                ? ' · 上次 py 出错退回 js'
-                : '';
+            : '';
+        const modeText = moduleInfo.mode === 'native' ? '原生' : 'python';
         box.textContent = moduleInfo.available
-          ? `✓ 模块已装载，最高 ${moduleInfo.cap} 连接，支持断点续传${eng}`
-          : `模块未装载，当前单线程下载（${moduleInfo.reason || '未检测到模块'}）${eng}`;
+          ? `✓ 引擎已就绪（${modeText}），最高 ${moduleInfo.cap} 连接，支持断点续传${eng}`
+          : `引擎未就绪（${moduleInfo.reason || '未检测到引擎'}），装好之前无法下载`;
         box.style.color = moduleInfo.available ? 'var(--ok, #58d68d)' : 'var(--muted)';
       }
     })

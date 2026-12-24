@@ -39,6 +39,36 @@ function installedBinary(userDataDir) {
   return userDataDir ? path.join(moduleDir(userDataDir), BIN_NAME) : '';
 }
 
+/** 引擎版本戳：run.py 的命令行协议一变就要往上加，老目录会被判成需要重装 */
+const ENGINE_VERSION = '3';
+const STAMP_NAME = '.engine-version';
+
+function readStamp(userDataDir) {
+  try {
+    return fs.readFileSync(path.join(moduleDir(userDataDir), STAMP_NAME), 'utf8').trim();
+  } catch (_) {
+    return '';
+  }
+}
+
+function writeStamp(userDataDir) {
+  fs.writeFileSync(path.join(moduleDir(userDataDir), STAMP_NAME), ENGINE_VERSION, 'utf8');
+}
+
+/** 只认 Linux 上的 ELF：包里带的是 Linux 二进制，别的平台别误判成可用 */
+function binaryUsable(binPath) {
+  if (!binPath || process.platform !== 'linux' || !fs.existsSync(binPath)) return false;
+  try {
+    const fd = fs.openSync(binPath, 'r');
+    const head = Buffer.alloc(4);
+    fs.readSync(fd, head, 0, 4, 0);
+    fs.closeSync(fd);
+    return head[0] === 0x7f && head[1] === 0x45 && head[2] === 0x4c && head[3] === 0x46;
+  } catch (_) {
+    return false;
+  }
+}
+
 function findPython() {
   for (const bin of ['python3', 'python']) {
     try {
@@ -81,9 +111,10 @@ function status(userDataDir) {
   if (cached && cached.dir === userDataDir) return cached.info;
 
   const binary = installedBinary(userDataDir);
-  const hasBinary = Boolean(binary && fs.existsSync(binary));
+  const hasBinary = binaryUsable(binary);
   const script = userDataDir ? installedScript(userDataDir) : '';
-  const installed = Boolean(script && fs.existsSync(script));
+  // 老版本释放的引擎不认新的命令行参数，靠版本戳强制重新铺一遍
+  const installed = Boolean(script && fs.existsSync(script) && readStamp(userDataDir) === ENGINE_VERSION);
 
   if (hasBinary) {
     const info = {
@@ -106,7 +137,7 @@ function status(userDataDir) {
   const available = Boolean(python && installed && deps.length === 0);
 
   let reason = '';
-  if (!installed) reason = '模块未安装';
+  if (!installed) reason = fs.existsSync(script) ? '引擎版本过旧，需重新安装' : '模块未安装';
   else if (!python) reason = '缺少 python3';
   else if (deps.length) reason = '缺少依赖 ' + deps.join(' ');
 
@@ -139,6 +170,7 @@ function install(userDataDir) {
   const dir = moduleDir(userDataDir);
   fs.mkdirSync(dir, { recursive: true });
   fs.cpSync(src, dir, { recursive: true, force: true });
+  writeStamp(userDataDir);
   return refresh(userDataDir);
 }
 
@@ -166,6 +198,7 @@ function installFromZip(userDataDir, zipPath) {
       } catch (_) {}
     }
   }
+  writeStamp(userDataDir);
   return refresh(userDataDir);
 }
 
