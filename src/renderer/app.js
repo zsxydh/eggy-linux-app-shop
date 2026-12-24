@@ -799,6 +799,7 @@ function paintBadge(badge, result) {
 async function openSourceModal() {
   $('#modal-mask').classList.add('show');
   const settings = await window.api.settingsGet();
+  lastSettings = settings || {};
   const turbo = settings.turbo !== false;
   if ($('#turbo-toggle')) $('#turbo-toggle').checked = turbo;
   const conns = Math.floor(Number(settings.downloadConnections)) || 256;
@@ -823,6 +824,7 @@ async function openSourceModal() {
 
 /* 本地翻译组件：库和模型不随主包发，用户点了才下到家目录 */
 let compTr = null;
+let lastSettings = {};
 
 function fmtMB(bytes) {
   return (Number(bytes || 0) / 1048576).toFixed(1);
@@ -858,8 +860,20 @@ function renderCompTr() {
         if (inst) inst.classList.remove('hidden');
         if (del) del.classList.add('hidden');
       }
+      syncTranslateToggle(item.ready);
     })
     .catch(() => {});
+}
+
+/* 组件没装就把自动翻译灰掉：没有本地模型，这个开关开着也没意义 */
+function syncTranslateToggle(ready) {
+  const box = $('#auto-tr');
+  if (!box) return;
+  box.disabled = !ready;
+  box.checked = ready ? lastSettings.autoTranslate !== false : false;
+  autoTranslateOn = box.checked;
+  const row = box.closest('.autotr-row');
+  if (row) row.classList.toggle('is-off', !ready);
 }
 /* 下载模块状态：决定 #dl-conn 的上限是 256 还是 1 */
 let moduleInfo = { available: false, cap: 1 };

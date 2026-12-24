@@ -265,11 +265,12 @@ app.whenReady().then(() => {
   const miss = need.filter((k) => typeof installer[k] !== 'function');
   if (miss.length) console.error('[appdock] installer 缺少导出：' + miss.join(', '));
   const minfo = downloader.moduleStatus();
-  if (!minfo.installed) {
-    // 引擎现在只能从这里加载，随包带着就顺手铺好，别等用户点按钮
+  // 光看「装过」不够：老版本铺的目录里只有 python 源码，没有原生二进制。
+  // 只要当前不是原生模式就从包里重铺一遍（deb 内已带 eggy-dl），用户机器不需要 python3。
+  if (!minfo.available || minfo.mode !== 'native') {
     try {
       const after = downloader.install(app.getPath('userData'));
-      console.log('[appdock] 已自动释放下载引擎：' + (after.available ? '就绪' : after.reason));
+      console.log('[appdock] 已自动释放下载引擎：' + (after.available ? (after.mode === 'native' ? '原生就绪' : '就绪（python 模式）') : after.reason));
     } catch (err) {
       console.error('[appdock] 自动释放下载引擎失败：' + String((err && err.message) || err));
     }

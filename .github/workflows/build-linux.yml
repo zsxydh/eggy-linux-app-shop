@@ -52,9 +52,6 @@ jobs:
           rm -rf node_modules/onnxruntime-node/bin/napi-v6/darwin
           du -sh node_modules/onnxruntime-node
 
-      - name: 打包 deb
-        run: npx electron-builder --linux deb --publish never
-
       # Nuitka 编一次 80–120 秒。引擎源码没动就别重编：把产物 eggy-dl 直接缓存，命中就用。
       # ccache 也接上了（/usr/lib/ccache 的 shim，实测 Compiled 60 C files using ccache），
       # 但它只在 key 失效、真需要重编时兜底，命中率取决于 ~/.ccache 有没有被带过来。
@@ -78,6 +75,21 @@ jobs:
           python3 -m pip install --quiet --disable-pip-version-check \
             nuitka ordered-set zstandard wreq loguru certifi
           bash downloader/build-native.sh
+
+      # 打包 deb 必须排在原生下载器之后：deb 里要带上 downloader/eggy-dl，
+      # 装完直接用，用户机器没有 python3 也不影响。
+      - name: 打包 deb
+        run: npx electron-builder --linux deb --publish never
+
+      - name: 确认 deb 里带了原生引擎
+        run: |
+          set -e
+          DEB=$(ls dist/*.deb | head -n1)
+          DATA=$(ar t "$DEB" | grep '^data\.tar' | head -n1)
+          echo "检查 $DEB / $DATA"
+          ar p "$DEB" "$DATA" | tar -tf - | grep -E 'downloader/eggy-dl|downloader/ghost/run\.py'
+          ar p "$DEB" "$DATA" | tar -tf - | grep -q 'downloader/eggy-dl' || { echo "deb 里没有 eggy-dl，装了也没法多线程下载"; exit 1; }
+          echo "✓ 原生引擎已进包"
 
       # 下载模块单独打一个 zip，和主包一起挂到同一个 Release
       - name: 打包下载模块

@@ -172,6 +172,13 @@ function install(userDataDir) {
   const dir = moduleDir(userDataDir);
   fs.mkdirSync(dir, { recursive: true });
   fs.cpSync(src, dir, { recursive: true, force: true });
+  // 复制过来可执行位可能丢，丢了就 spawn 不了；原生引擎本来就不需要 python
+  const bin = path.join(dir, BIN_NAME);
+  if (fs.existsSync(bin)) {
+    try {
+      fs.chmodSync(bin, 0o755);
+    } catch (_) {}
+  }
   writeStamp(userDataDir);
   return refresh(userDataDir);
 }

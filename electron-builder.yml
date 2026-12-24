@@ -60,3 +60,5 @@ deb:
     - xdg-utils
     - libatspi2.0-0
     - libsecret-1-0
+    # 下载翻译组件时解 zip 用；系统原本没装也能被 apt 带上
+    - unzip
