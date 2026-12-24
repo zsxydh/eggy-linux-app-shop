@@ -117,6 +117,15 @@ function createWindow() {
             await win.webContents.executeJavaScript("document.querySelector('.card')?.click()");
             await sleep(600);
           }
+          if (process.argv.includes('--shot-settings')) {
+            await win.webContents.executeJavaScript("document.getElementById('btn-source')?.click()");
+            await sleep(1200);
+            await win.webContents.executeJavaScript(`(() => {
+              const el = document.getElementById('comp-tr-state');
+              if (el) el.scrollIntoView({ block: 'center' });
+            })()`);
+            await sleep(600);
+          }
           if (withSource || withSpeed) {
             await win.webContents.executeJavaScript("document.getElementById('btn-source')?.click()");
             await sleep(900);
