@@ -254,8 +254,9 @@ async function installAppImage(item, log, connections = 0, signal, splitKb = 64)
     return { ok: false, method: 'appimage', error: String((e && e.message) || e) };
   }
   const { bytes, parts, seconds, engine } = dl;
-
-  log(`✓ 下载完成 ${(bytes / 1048576).toFixed(1)} MB，${parts} 连接，${seconds.toFixed(1)} 秒，均速 ${(bytes / 1048576 / seconds).toFixed(2)} MB/s${engine === 'native' ? '（原生引擎）' : '（Python 引擎）'}\n`);
+  const secs = Math.max(0.1, Number(seconds) || 0);
+  const mbSize = (Number(bytes) || 0) / 1048576;
+  log(`✓ 下载完成 ${mbSize.toFixed(1)} MB，${Number(parts) || 0} 连接，${secs.toFixed(1)} 秒，均速 ${(mbSize / secs).toFixed(2)} MB/s${engine === 'native' ? '（原生引擎）' : '（Python 引擎）'}\n`);
   fs.chmodSync(dest, 0o755);
 
   if (item.install.appimageDesktop) {
@@ -359,8 +360,9 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64) {
     }
   }
   const { bytes, parts, seconds, engine } = dl;
-
-  log(`✓ 下载完成 ${(bytes / 1048576).toFixed(1)} MB，${parts} 连接，${seconds.toFixed(1)} 秒，均速 ${(bytes / 1048576 / Math.max(0.1, seconds)).toFixed(2)} MB/s${engine === 'native' ? '（原生引擎）' : '（Python 引擎）'}\n`);
+  const secs = Math.max(0.1, Number(seconds) || 0);
+  const mbSize = (Number(bytes) || 0) / 1048576;
+  log(`✓ 下载完成 ${mbSize.toFixed(1)} MB，${Number(parts) || 0} 连接，${secs.toFixed(1)} 秒，均速 ${(mbSize / secs).toFixed(2)} MB/s${engine === 'native' ? '（原生引擎）' : '（Python 引擎）'}\n`);
   // 先看包里声明的依赖，能提前告诉用户这包装不装得了
   let depends = '';
   try {

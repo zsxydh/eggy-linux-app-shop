@@ -342,6 +342,7 @@ function download(url, dest, opts = {}) {
     );
     if (dbgLog) dbg('[dl] raw log: ' + dbgLog + '\n');
 
+    const startedAt = Date.now();
     let buf = '';
     let parts = threads;
     let total = 0;
@@ -433,7 +434,13 @@ function download(url, dest, opts = {}) {
         } catch (_) {}
         const bytes = size || got || total;
         if (onProgress) onProgress({ got: bytes, total: bytes, speed: 0, parts, done: true });
-        resolve({ bytes, parts, engine: native ? 'native' : 'python', splits: splitCount });
+        resolve({
+          bytes,
+          parts,
+          seconds: Math.max(0.1, (Date.now() - startedAt) / 1000),
+          engine: native ? 'native' : 'python',
+          splits: splitCount
+        });
       } else if (stalled) {
         reject(new Error('下载停滞：60 秒没有进度，已中止，重试即可'));
       } else {
