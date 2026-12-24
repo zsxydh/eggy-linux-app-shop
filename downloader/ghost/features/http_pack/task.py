@@ -217,6 +217,10 @@ class HttpTaskStep(TaskStep):
     def _reassignSubworker(self) -> None:
         if self.fileSize <= 0:
             return
+        # 分片总数封顶在初始连接数的 2 倍：慢分片被反复再切会让连接数滚雪球，
+        # 在按 IP 限并发的源上越切越堵，最后某个小区间彻底失败、整单中止。
+        if len(self.subworkers) >= max(16, self.subworkerCount * 2):
+            return
         slowest = max(self.subworkers, key=lambda sw: sw.end - sw.position + 1)
         if slowest.end - slowest.position + 1 < cfg.maxReassignSize.value * 1024:
             return

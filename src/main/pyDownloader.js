@@ -42,7 +42,7 @@ function installedBinary(userDataDir) {
 }
 
 /** 引擎版本戳：run.py 的命令行协议一变就要往上加，老目录会被判成需要重装 */
-const ENGINE_VERSION = '3';
+const ENGINE_VERSION = '4';
 const STAMP_NAME = '.engine-version';
 
 function readStamp(userDataDir) {
@@ -113,8 +113,9 @@ function status(userDataDir) {
   if (cached && cached.dir === userDataDir) return cached.info;
 
   const binary = installedBinary(userDataDir);
-  const hasBinary = binaryUsable(binary);
   const script = userDataDir ? installedScript(userDataDir) : '';
+  // 原生二进制也要认版本戳，否则升级后老引擎一直顶着用
+  const hasBinary = binaryUsable(binary) && readStamp(userDataDir) === ENGINE_VERSION;
   // 老版本释放的引擎不认新的命令行参数，靠版本戳强制重新铺一遍
   const installed = Boolean(script && fs.existsSync(script) && readStamp(userDataDir) === ENGINE_VERSION);
 
@@ -275,7 +276,7 @@ function uninstall(userDataDir) {
  * 原生二进制存在时不需要 python 解释器。
  */
 function download(url, dest, opts = {}) {
-  const { threads = 8, onProgress, signal, userDataDir, splitKb = 64 } = opts;
+  const { threads = 8, onProgress, signal, userDataDir, splitKb = 64, accel = true } = opts;
   const info = status(userDataDir);
   if (!info.available) {
     return Promise.reject(new Error('下载模块未就绪：' + (info.reason || '未知')));
@@ -289,6 +290,8 @@ function download(url, dest, opts = {}) {
       '--threads', String(threads),
       '--split-kb', String(Math.max(64, Number(splitKb) || 64))
     ];
+    // 自动提速会不停把慢分片再切碎，星火那种按 IP 限并发的源上越切越堵
+    if (!accel) tail.push('--no-accel');
     const args = native ? tail : [info.script, ...tail];
     let child;
     try {
