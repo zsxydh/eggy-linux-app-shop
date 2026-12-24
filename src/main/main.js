@@ -148,6 +148,7 @@ function createWindow() {
               const n = document.getElementById('dl-conn');
               if (t) t.checked = true;
               if (n) { n.disabled = false; n.value = '256'; }
+              document.getElementById('turbo-block')?.scrollIntoView({ block: 'start' });
             })()`);
             await sleep(400);
           }

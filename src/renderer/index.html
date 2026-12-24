@@ -106,6 +106,7 @@
             <em id="turbo-hint">多连接分片，单文件最快；关掉则按文件大小自适应</em>
           </label>
           <div class="api-row">
+            <span class="cfg-lbl">线程数</span>
             <input
               class="src-custom show"
               id="dl-conn"
@@ -113,24 +114,27 @@
               min="1"
               max="256"
               step="1"
-              placeholder="预分配线程数 1 – 256"
+              placeholder="1 – 256"
               spellcheck="false"
             />
             <button class="btn" id="dl-conn-save">保存</button>
           </div>
+          <p class="cfg-note">每个文件同时开几条连接。源不限流时越多越快，被限流时会集体排队、反而更慢。</p>
           <div class="api-row">
+            <span class="cfg-lbl">重新分配阈值</span>
             <input
               class="src-custom show"
               id="dl-split"
               type="number"
               min="64"
               step="64"
-              placeholder="分片阈值 64 KB 起"
+              placeholder="64 KB 起"
               spellcheck="false"
             />
             <button class="btn" id="dl-split-save">保存</button>
           </div>
-          <p class="warp-out" style="margin:0;padding:0 2px;border:0;background:none">安装、更新、自身升级都走这条通道。</p>
+          <p class="cfg-note">剩余没下完的区间大于这个大小，才允许再切一刀、多开一条连接。调大能避免连接越切越碎。</p>
+          <p class="warp-out" style="margin:0;padding:0 2px;border:0;background:none">安装、更新、自身升级都走这条通道；星火 CDN 最高 32 条。</p>
         </div>
         <div class="turbo">
           <label class="turbo-head">

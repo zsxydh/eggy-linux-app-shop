@@ -12,32 +12,17 @@ const py = require('./pyDownloader');
 const userData = () => process.env.APPDOCK_USERDATA || '';
 
 /**
- * 两类源都吃不住几百条连接：星火 CDN 按 IP 限并发，GitHub Release 直接开始
- * 排队、最后一片常年挂住。它们不报错，只是把连接晾在那儿，表现就是速度掉到
- * 0 到 2 MB/s、卡在 99% 不动。这两张表里的域名不走用户的连接数设置。
+ * 只有星火 CDN 需要特别对待：它按 IP 限并发，超了不报错、只是把连接排住，
+ * 表现就是速度掉到 0 到 2 MB/s、卡在 99% 不动。这里封顶 32 条连接，
+ * 分片阈值调大、关掉自动提速，避免越切越碎。其余源一律按设置里的全局值走。
  */
-const HOST_TUNES = [
-  {
-    label: '星火源',
-    hosts: ['d.spark-app.store'],
-    threads: 16,
-    splitKb: 512,
-    accel: false
-  },
-  {
-    label: 'GitHub 源',
-    hosts: [
-      'github.com',
-      'objects.githubusercontent.com',
-      'release-assets.githubusercontent.com',
-      'github-releases.githubusercontent.com',
-      'codeload.github.com'
-    ],
-    threads: 32,
-    splitKb: 1024,
-    accel: false
-  }
-];
+const SPARK_TUNE = {
+  label: '星火源',
+  hosts: ['d.spark-app.store'],
+  maxThreads: 32,
+  splitKb: 512,
+  accel: false
+};
 
 function tuneFor(url) {
   let host = '';
@@ -46,9 +31,8 @@ function tuneFor(url) {
   } catch (_) {
     return null;
   }
-  return (
-    HOST_TUNES.find((t) => t.hosts.some((h) => host === h || host.endsWith('.' + h))) || null
-  );
+  const hit = SPARK_TUNE.hosts.some((h) => host === h || host.endsWith('.' + h));
+  return hit ? SPARK_TUNE : null;
 }
 
 // 引擎上限：原生或依赖齐全时 256，未就绪时 0
@@ -90,7 +74,9 @@ function uninstall(dir) {
  */
 async function download(url, dest, opts = {}) {
   const tune = tuneFor(url);
-  const want = tune ? tune.threads : Math.max(0, Math.floor(Number(opts.connections) || 0));
+  // 星火只压上限，用户设得更小就按用户的；其它源完全按全局设置
+  const globalWant = Math.max(0, Math.floor(Number(opts.connections) || 0));
+  const want = tune && globalWant ? Math.min(globalWant, tune.maxThreads) : globalWant;
   const splitKb = tune ? tune.splitKb : Math.max(64, Math.floor(Number(opts.splitKb) || 64));
   const info = py.status(userData());
   const say = (t) => {
@@ -109,7 +95,7 @@ async function download(url, dest, opts = {}) {
   const threads = want ? Math.max(1, Math.min(want, info.cap)) : 1;
   say(
     `[py] Ghost 引擎 · ${threads} 线程 · ${info.mode === 'native' ? '原生' : info.python}` +
-      (tune ? ` · ${tune.label}固定 ${threads}/${splitKb}KB` : '') +
+      (tune ? ` · ${tune.label}封顶 ${tune.maxThreads}/${splitKb}KB` : '') +
       '\n'
   );
 
