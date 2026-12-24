@@ -38,6 +38,15 @@ jobs:
       - name: 校验数据
         run: npm run verify:data
 
+      # onnxruntime-node 自带三平台二进制，win32+darwin 共 218MB，Linux 包带它纯属浪费。
+      # electron-builder 的 files 负模式对 node_modules 不管用（试过，deb 只掉了 8MB），
+      # 直接打包前删掉最干脆。
+      - name: 裁掉非 Linux 的 onnx 二进制
+        run: |
+          rm -rf node_modules/onnxruntime-node/bin/napi-v6/win32
+          rm -rf node_modules/onnxruntime-node/bin/napi-v6/darwin
+          du -sh node_modules/onnxruntime-node
+
       - name: 打包 deb
         run: npx electron-builder --linux deb --publish never
 
