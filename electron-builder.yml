@@ -11,6 +11,10 @@ files:
   - src/**/*
   - downloader/**/*
   - package.json
+  # onnxruntime-node 自带三平台二进制，Linux 包只需要 linux 那份，
+  # win32 + darwin 光这两棵子树就 218MB，dex 体积和打包时间都白担。
+  - '!**/node_modules/onnxruntime-node/bin/napi-v6/win32/**'
+  - '!**/node_modules/onnxruntime-node/bin/napi-v6/darwin/**'
 
 asar: true
 # maximum 会把 292MB 全量重压，构建多花好几分钟；normal 出来的包只大一点点
