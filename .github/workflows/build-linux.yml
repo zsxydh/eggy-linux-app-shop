@@ -41,12 +41,28 @@ jobs:
       - name: 打包 deb
         run: npx electron-builder --linux deb --publish never
 
+      # Nuitka 每次都会重新生成 C 代码，但大头内容稳定，ccache 能直接复用 .o。
+      # 缓存键只跟引擎源码走，改了 run.py / ghost 核心才失效，其余情况命中上一轮。
+      - name: 缓存 ccache（Nuitka C 编译）
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ${{ runner.os }}-ccache-${{ hashFiles('downloader/ghost/**/*.py', 'downloader/build-native.sh') }}
+          restore-keys: |
+            ${{ runner.os }}-ccache-
+
       # 下载引擎编成单文件可执行程序，装机后不需要 python3 也不用 pip
       - name: 构建原生下载器
         run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ccache
+          ccache --max-size=1500M
+          ccache -z
           python3 -m pip install --quiet --disable-pip-version-check \
             nuitka ordered-set zstandard wreq loguru certifi
           bash downloader/build-native.sh
+          echo "=== ccache 统计 ==="
+          ccache -s
 
       # 下载模块单独打一个 zip，和主包一起挂到同一个 Release
       - name: 打包下载模块
