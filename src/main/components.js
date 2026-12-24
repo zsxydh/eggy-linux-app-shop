@@ -29,7 +29,7 @@ const COMPONENTS = {
     note: '英文描述译成中文，离线跑，不联网',
     url: TRANSLATE_URL,
     version: TRANSLATE_VERSION,
-    sizeMb: 320
+    sizeMb: 333
   }
 };
 
