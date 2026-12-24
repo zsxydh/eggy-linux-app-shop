@@ -137,6 +137,36 @@ async function probe() {
 
 /* ---------------- 安装 ---------------- */
 
+// 临时目录不用 os.tmpdir()：多数发行版把它挂成 tmpfs，容量按内存算，
+// 2G 内存的机器 /tmp 只有 1G，下一个百来兆的包就写爆，报出来还只是一句
+// "磁盘空间不足"；而且重启清空，续传记录跟着一起没了。统一落到家目录。
+function admitTmp() {
+  const home = os.homedir() || process.env.HOME || '';
+  const dir = path.join(home || os.tmpdir(), '.eggy', 'tmp');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function freeBytes(dir) {
+  try {
+    const s = fs.statfsSync(dir);
+    return Number(s.bsize) * Number(s.bavail);
+  } catch (_) {
+    return -1;
+  }
+}
+
+const mbText = (n) => (n / 1048576).toFixed(0) + ' MB';
+
+// 包没装上，半个文件和它的续传记录都是垃圾，留着只会让下次接着烂
+function cleanPartial(file) {
+  for (const p of [file, file + '.ghd']) {
+    try {
+      fs.unlinkSync(p);
+    } catch (_) {}
+  }
+}
+
 function safeName(s) {
   return String(s).replace(/[^\w.\-]+/g, '-');
 }
@@ -184,20 +214,27 @@ async function installAppImage(item, log, connections = 0, signal, splitKb = 64)
   log(`› 下载到 ${dest}\n`);
 
   let lastLog = 0;
-  const { bytes, parts, seconds, engine } = await downloader.download(item.install.appimage, dest, {
-    connections,
+  let dl;
+  try {
+    dl = await downloader.download(item.install.appimage, dest, {
+      connections,
       splitKb,
-    signal,
-    onProgress: (p) => {
-      if (p.done) return;
-      const now = Date.now();
-      if (now - lastLog < 2000 && !p.total) return;
-      lastLog = now;
-      const pct = p.total ? `${Math.floor((p.got / p.total) * 100)}%` : '';
-      const mb = `${(p.got / 1048576).toFixed(1)}${p.total ? `/${(p.total / 1048576).toFixed(1)}` : ''} MB`;
-      log(`   [py] ${pct} ${mb}  ${p.speed.toFixed(2)} MB/s  ${p.parts} 连接\n`);
-    }
-  });
+      signal,
+      onProgress: (p) => {
+        if (p.done) return;
+        const now = Date.now();
+        if (now - lastLog < 2000 && !p.total) return;
+        lastLog = now;
+        const pct = p.total ? `${Math.floor((p.got / p.total) * 100)}%` : '';
+        const mb = `${(p.got / 1048576).toFixed(1)}${p.total ? `/${(p.total / 1048576).toFixed(1)}` : ''} MB`;
+        log(`   [py] ${pct} ${mb}  ${p.speed.toFixed(2)} MB/s  ${p.parts} 连接\n`);
+      }
+    });
+  } catch (e) {
+    cleanPartial(dest);
+    return { ok: false, method: 'appimage', error: String((e && e.message) || e) };
+  }
+  const { bytes, parts, seconds, engine } = dl;
 
   log(`✓ 下载完成 ${(bytes / 1048576).toFixed(1)} MB，${parts} 连接，${seconds.toFixed(1)} 秒，均速 ${(bytes / 1048576 / seconds).toFixed(2)} MB/s${engine === 'native' ? '（原生引擎）' : '（Python 引擎）'}\n`);
   fs.chmodSync(dest, 0o755);
@@ -225,29 +262,65 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64) {
     };
   }
 
-  const tmpDir = path.join(os.tmpdir(), 'appdock-deb');
-  fs.mkdirSync(tmpDir, { recursive: true });
+  const tmpDir = admitTmp();
   const safe = String(pkg || item.name || 'package').replace(/[^\w.-]/g, '_');
   const dest = path.join(tmpDir, `${safe}.deb`);
 
-  log(`› 下载安装包 ${safe}.deb\n`);
+  const free = freeBytes(tmpDir);
+  if (free >= 0 && free < 32 * 1048576) {
+    return {
+      ok: false,
+      method: 'deb',
+      error: `临时目录空间不足：${tmpDir} 只剩 ${mbText(free)}`
+    };
+  }
+
+  log(`› 下载安装包 ${safe}.deb（临时目录 ${tmpDir}，可用 ${free >= 0 ? mbText(free) : '未知'}）\n`);
+
+  // 目标大小要等引擎报了才知道，拿到就核对一次，不够就别白下
+  const ctrl = new AbortController();
+  const merged = signal && AbortSignal.any ? AbortSignal.any([signal, ctrl.signal]) : ctrl.signal;
+  let shortSpace = '';
+  let sizeChecked = false;
+  let resumeNoted = false;
 
   let lastLog = 0;
-  const { bytes, parts, seconds, engine } = await downloader.download(url, dest, {
-    connections,
+  let dl;
+  try {
+    dl = await downloader.download(url, dest, {
+      connections,
       splitKb,
-    signal,
-    onLog: log,
-    onProgress: (p) => {
-      if (p.done) return;
-      const now = Date.now();
-      if (now - lastLog < 1500 && !p.total) return;
-      lastLog = now;
-      const pct = p.total ? `${Math.floor((p.got / p.total) * 100)}%` : '';
-      const mb = `${(p.got / 1048576).toFixed(1)}${p.total ? `/${(p.total / 1048576).toFixed(1)}` : ''} MB`;
-      log(`   [py] ${pct} ${mb}  ${p.speed.toFixed(2)} MB/s  ${p.parts} 连接\n`);
-    }
-  });
+      signal: merged,
+      onLog: log,
+      onProgress: (p) => {
+        if (p.done) return;
+        if (p.resume && !resumeNoted) {
+          resumeNoted = true;
+          log('   ↻ 发现上次没下完的分片记录，这次是续传\n');
+        }
+        if (!sizeChecked && p.total) {
+          sizeChecked = true;
+          const f = freeBytes(tmpDir);
+          if (f >= 0 && p.total > f) {
+            shortSpace = `磁盘空间不够：这个包 ${mbText(p.total)}，${tmpDir} 只剩 ${mbText(f)}`;
+            log('✗ ' + shortSpace + '\n');
+            ctrl.abort();
+            return;
+          }
+        }
+        const now = Date.now();
+        if (now - lastLog < 1500 && !p.total) return;
+        lastLog = now;
+        const pct = p.total ? `${Math.floor((p.got / p.total) * 100)}%` : '';
+        const mb = `${(p.got / 1048576).toFixed(1)}${p.total ? `/${(p.total / 1048576).toFixed(1)}` : ''} MB`;
+        log(`   [py] ${pct} ${mb}  ${p.speed.toFixed(2)} MB/s  ${p.parts} 连接\n`);
+      }
+    });
+  } catch (e) {
+    cleanPartial(dest);
+    return { ok: false, method: 'deb', error: shortSpace || String((e && e.message) || e) };
+  }
+  const { bytes, parts, seconds, engine } = dl;
 
   log(`✓ 下载完成 ${(bytes / 1048576).toFixed(1)} MB，${parts} 连接，${seconds.toFixed(1)} 秒，均速 ${(bytes / 1048576 / Math.max(0.1, seconds)).toFixed(2)} MB/s${engine === 'native' ? '（原生引擎）' : '（Python 引擎）'}\n`);
   // 先看包里声明的依赖，能提前告诉用户这包装不装得了
@@ -284,9 +357,7 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64) {
     res = await sh('pkexec', ['dpkg', '-i', dest], log);
   }
 
-  try {
-    fs.unlinkSync(dest);
-  } catch (_) {}
+  cleanPartial(dest);
 
   if (res.code === 0) return { ok: true, method: 'deb', target: pkg, bytes };
 
