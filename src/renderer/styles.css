@@ -1166,6 +1166,14 @@ input {
   border-top: 1px solid var(--line);
 }
 
+/* 引擎没就绪：整块灰掉、不可点，原因写在下面的模块区 */
+.turbo.is-off {
+  opacity: 0.42;
+  filter: grayscale(1);
+  pointer-events: none;
+  user-select: none;
+}
+
 .turbo-head {
   display: flex;
   align-items: center;

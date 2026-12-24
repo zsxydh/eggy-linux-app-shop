@@ -9,6 +9,7 @@
  */
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const { spawn, execFileSync } = require('node:child_process');
@@ -17,6 +18,7 @@ const MODULE_DIR_NAME = 'downloader';
 const BIN_NAME = 'eggy-dl';
 const SCRIPT_REL = path.join('ghost', 'run.py');
 const REQUIRED_PY = ['wreq', 'loguru', 'certifi'];
+const RELEASE_API = 'https://api.github.com/repos/zsxydh/eggy-linux-app-shop/releases/latest';
 
 // asar 内随包分发的那一份；electron-builder 会把它解包到 app.asar.unpacked
 function bundledDir() {
@@ -385,10 +387,89 @@ function download(url, dest, opts = {}) {
   });
 }
 
+/** 最新 Release 里那个下载引擎 zip 的地址 */
+async function latestZipUrl() {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 15000);
+  try {
+    const res = await fetch(RELEASE_API, {
+      signal: ctrl.signal,
+      headers: { 'User-Agent': 'appdock', Accept: 'application/vnd.github+json' }
+    });
+    if (!res.ok) throw new Error('获取版本信息失败 HTTP ' + res.status);
+    const rel = await res.json();
+    const assets = Array.isArray(rel.assets) ? rel.assets : [];
+    const zips = assets.filter((a) => /\.zip$/i.test(String(a.name || '')));
+    const pick =
+      zips.find((a) => /downloader|eggy-dl/i.test(String(a.name || ''))) || zips[0] || null;
+    if (!pick) throw new Error('最新版本里没挂下载引擎 zip');
+    return String(pick.browser_download_url || '');
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** 拉一个文件到临时目录，带进度回调 */
+async function fetchToFile(url, dest, onLog) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 180000);
+  try {
+    const res = await fetch(url, { signal: ctrl.signal, headers: { 'User-Agent': 'appdock' } });
+    if (!res.ok) throw new Error('下载失败 HTTP ' + res.status);
+    const buf = Buffer.from(await res.arrayBuffer());
+    fs.writeFileSync(dest, buf);
+    if (onLog) onLog('· 已取到 ' + (buf.length / 1048576).toFixed(1) + ' MB\n');
+    return dest;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * 一键安装/修复引擎：先释放随包那份（deb 里自带原生二进制，纯本地解压，不碰 python），
+ * 随包没有或不完整时才去 Release 拉 zip。全程不需要用户挑文件。
+ */
+async function autoInstall(userDataDir, opts = {}) {
+  const log = opts.onLog || (() => {});
+  let info = refresh(userDataDir);
+  if (info.available) {
+    log('✓ 引擎已就绪（' + (info.mode === 'native' ? '原生' : 'python') + '），无需安装\n');
+    return info;
+  }
+
+  try {
+    log('› 释放随包引擎…\n');
+    info = install(userDataDir);
+    if (info.available) {
+      log('✓ 引擎就绪（' + (info.mode === 'native' ? '原生' : 'python') + '），上限 ' + info.cap + '\n');
+      return info;
+    }
+    log('· 随包这份不完整：' + (info.reason || '未知') + '\n');
+  } catch (err) {
+    log('· 随包释放失败：' + String((err && err.message) || err) + '\n');
+  }
+
+  log('› 从发布页拉取引擎 zip…\n');
+  const zipUrl = await latestZipUrl();
+  const tmp = path.join(os.tmpdir(), 'eggy-downloader-' + Date.now() + '.zip');
+  await fetchToFile(zipUrl, tmp, log);
+  try {
+    info = installFromZip(userDataDir, tmp);
+  } finally {
+    try {
+      fs.rmSync(tmp, { force: true });
+    } catch (_) {}
+  }
+  if (!info.available) throw new Error('引擎已解压但仍不可用：' + (info.reason || '未知'));
+  log('✓ 引擎就绪（' + (info.mode === 'native' ? '原生' : 'python') + '），上限 ' + info.cap + '\n');
+  return info;
+}
+
 module.exports = {
   status,
   refresh,
   install,
+  autoInstall,
   installFromZip,
   installDeps,
   uninstall,

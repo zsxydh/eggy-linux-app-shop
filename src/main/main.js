@@ -464,40 +464,29 @@ ipcMain.handle('module:status', async () => {
   };
 });
 
-// 装模块 = 把随包的 downloader 目录铺到 userData/downloader，顺手补齐 python3 与引擎依赖
+// 装模块 = 释放随包引擎（deb 内已带原生二进制，纯解压，不需要 python/pip），
+// 随包缺了才去 Release 拉 zip，全程不需要用户挑文件
 ipcMain.handle('module:install', async (event) => {
   const log = (text) => {
     if (!event.sender.isDestroyed()) event.sender.send('install:log', String(text));
   };
   try {
-    let info = downloader.refresh(app.getPath('userData'));
-    if (!info.python) {
-      log('› 缺少 python3，开始安装…\n');
-      await installer.ensureDeps(['python3'], log);
-      info = downloader.refresh(app.getPath('userData'));
-    }
-    log('› 释放下载模块…\n');
-    info = downloader.install(app.getPath('userData'));
-    if (!info.available && info.deps && info.deps.length) {
-      log('› 补齐引擎依赖 ' + info.deps.join(' ') + '…\n');
-      try {
-        info = downloader.installDeps(app.getPath('userData'));
-      } catch (depErr) {
-        log('✗ 依赖安装失败：' + String((depErr && depErr.message) || depErr) + '\n');
-      }
-    }
-    if (info.available) log('✓ 下载模块就绪，最高 ' + info.cap + ' 连接\n');
-    else log('✗ 模块仍不可用：' + info.reason + '\n');
+    const info = await downloader.autoInstall(app.getPath('userData'), { onLog: log });
+    if (info.available) log('✓ 下载引擎就绪，最高 ' + info.cap + ' 连接\n');
+    else log('✗ 引擎仍不可用：' + info.reason + '\n');
     return {
       available: info.available,
       installed: info.installed,
+      mode: info.mode,
       cap: info.cap,
       python: info.python,
       script: info.script,
       reason: info.reason
     };
   } catch (err) {
-    return { available: false, installed: false, cap: 1, reason: String((err && err.message) || err) };
+    const msg = String((err && err.message) || err);
+    log('✗ ' + msg + '\n');
+    return { available: false, installed: false, cap: 0, reason: msg };
   }
 });
 

@@ -847,6 +847,24 @@ function renderModuleState() {
           : `引擎未就绪（${moduleInfo.reason || '未检测到引擎'}），装好之前无法下载`;
         box.style.color = moduleInfo.available ? 'var(--ok, #58d68d)' : 'var(--muted)';
       }
+      // 引擎没好就把超高速那一整块灰掉，别让人对着点不动的开关发呆
+      const block = $('#turbo-block');
+      if (block) {
+        const ready = Boolean(moduleInfo.available);
+        block.classList.toggle('is-off', !ready);
+        const toggle = $('#turbo-toggle');
+        if (toggle) toggle.disabled = !ready;
+        const conn = $('#dl-conn');
+        if (conn) conn.disabled = !ready || !toggle || !toggle.checked;
+        const split = $('#dl-split');
+        if (split) split.disabled = !ready || !toggle || !toggle.checked;
+        const hint = $('#turbo-hint');
+        if (hint) {
+          hint.textContent = ready
+            ? '多连接分片，单文件最快；关掉则按文件大小自适应'
+            : '装好下面的下载引擎才能开';
+        }
+      }
     })
     .catch(() => {});
 }
@@ -1057,23 +1075,23 @@ if (__autoTr) __autoTr.addEventListener('change', (e) => {
     const box = $('#mod-state');
     if (box) box.textContent = '检测中…';
     await renderModuleState();
-    toast(moduleInfo.available ? `模块可用，上限 ${moduleInfo.cap}` : '模块未装载，单线程下载');
+    toast(moduleInfo.available ? `引擎可用（${moduleInfo.mode === 'native' ? '原生' : 'python'}），上限 ${moduleInfo.cap} 连接` : '引擎未就绪，暂时无法下载');
   });
 
   $('#mod-install')?.addEventListener('click', async () => {
-    resetConsole('安装下载模块');
-    await window.api.moduleInstall();
+    resetConsole('安装下载引擎');
+    const r = await window.api.moduleInstall();
     await renderModuleState();
-    toast(moduleInfo.available ? `模块已就绪，最高 ${moduleInfo.cap} 连接` : '模块仍不可用，看控制台日志');
+    toast(r && r.available ? `引擎已就绪，最高 ${r.cap} 连接` : '安装失败，看控制台日志');
   });
 
   $('#mod-zip')?.addEventListener('click', async () => {
     const zipPath = await window.api.modulePickZip();
     if (!zipPath) return;
-    resetConsole('从压缩包安装下载模块');
+    resetConsole('从压缩包安装下载引擎');
     const r = await window.api.moduleInstallZip(zipPath);
     await renderModuleState();
-    toast(r && r.available ? `模块已就绪，最高 ${r.cap} 连接` : (r && r.reason) || '安装失败');
+    toast(r && r.available ? `引擎已就绪，最高 ${r.cap} 连接` : (r && r.reason) || '安装失败');
   });
   $('#turbo-toggle').addEventListener('change', async (e) => {
     const on = e.target.checked;

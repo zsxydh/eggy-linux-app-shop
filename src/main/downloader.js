@@ -28,6 +28,10 @@ function install(dir) {
   return py.install(dir || userData());
 }
 
+function autoInstall(dir, opts) {
+  return py.autoInstall(dir || userData(), opts || {});
+}
+
 function installFromZip(dir, zipPath) {
   return py.installFromZip(dir || userData(), zipPath);
 }
@@ -81,6 +85,7 @@ module.exports = {
   moduleStatus,
   refresh,
   install,
+  autoInstall,
   installFromZip,
   installDeps,
   uninstall
