@@ -19,7 +19,12 @@ from app.config.cfg import cfg
 from app.models.task import Task, TaskError, TaskStep, TaskStatus, SpecialFileSize
 from app.platform.file_writer import FileWriter
 
+# 在按 IP 限并发的源上，把慢分片再切开只是多拉连接、不会更快，
+# 还会让连接数一路从 16 爬到 32。这些源由上层设这个变量整体关掉。
+REASSIGN_DISABLED = os.environ.get("EGGY_NO_REASSIGN") == "1"
+
 STREAM_READ_TIMEOUT = 30
+
 MAX_BAD_RANGE_RESPONSES = 3
 PERMANENT_STATUS = frozenset({400, 401, 403, 404, 405, 410, 451})
 FATAL_IO_ERRNO = frozenset({errno.ENOSPC, errno.EDQUOT, errno.EROFS, errno.EIO})
@@ -232,7 +237,7 @@ class HttpTaskStep(TaskStep):
         return None
 
     def _reassignSubworker(self) -> None:
-        if self.fileSize <= 0:
+        if self.fileSize <= 0 or REASSIGN_DISABLED:
             return
         # 分片总数封顶在初始连接数的 2 倍：慢分片被反复再切会让连接数滚雪球，
         # 在按 IP 限并发的源上越切越堵，最后某个小区间彻底失败、整单中止。

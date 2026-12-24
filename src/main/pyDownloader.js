@@ -42,7 +42,7 @@ function installedBinary(userDataDir) {
 }
 
 /** 引擎版本戳：run.py 的命令行协议一变就要往上加，老目录会被判成需要重装 */
-const ENGINE_VERSION = '5';
+const ENGINE_VERSION = '6';
 const STAMP_NAME = '.engine-version';
 
 function readStamp(userDataDir) {
@@ -325,7 +325,14 @@ function download(url, dest, opts = {}) {
     let child;
     try {
       child = spawn(native ? info.binary : info.python, args, {
-        env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8', LC_ALL: 'C.UTF-8' }
+        env: {
+          ...process.env,
+          PYTHONUNBUFFERED: '1',
+          PYTHONIOENCODING: 'utf-8',
+          LC_ALL: 'C.UTF-8',
+          // 关掉自动提速时也关掉慢片再切：限流源上它只会把连接数往上爬
+          EGGY_NO_REASSIGN: accel ? '0' : '1'
+        }
       });
     } catch (e) {
       reject(e);
