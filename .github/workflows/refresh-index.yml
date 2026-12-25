@@ -22,22 +22,32 @@ jobs:
       - name: 抓取星火全库
         run: node index/fetch.js --out index/apps.json
 
+      - name: 抓取 GitHub 上带 deb 的开源项目
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_MAX_REPOS: '240'
+        run: node index/fetch-github.js --out index/github.json
+
+      - name: 合并成单一索引
+        run: node index/fetch.js --out index/apps.json --merge index/github.json
+
       - name: 校验产物
         run: |
           node -e "
           const j=require('./index/apps.json');
           if(!j.apps||j.apps.length<500) { console.error('条目过少：', j.apps&&j.apps.length); process.exit(1); }
-          console.log('索引条目', j.apps.length);
+          const gh=j.apps.filter(a=>a.source==='github').length;
+          console.log('索引条目', j.apps.length, '其中 GitHub', gh);
           "
 
       - name: 提交变化
         run: |
           git config user.name "eggy-index-bot"
           git config user.email "bot@users.noreply.github.com"
-          git add index/apps.json
+          git add index/apps.json index/github.json
           if git diff --staged --quiet; then
             echo "索引无变化"
           else
-            git commit -m "chore(index): 刷新星火索引 $(date -u '+%Y-%m-%d %H:%M')"
+            git commit -m "chore(index): 刷新索引 $(date -u '+%Y-%m-%d %H:%M')"
             git push
           fi

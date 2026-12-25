@@ -257,7 +257,7 @@ async function installApt(pkg, log) {
   return { ok: false, method: 'apt', error: `apt 退出码 ${res.code}`, hint: `可尝试手动执行 sudo apt install ${pkg}` };
 }
 
-async function installAppImage(item, log, connections = 0, signal, splitKb = 64) {
+async function installAppImage(item, log, connections = 0, signal, splitKb = 64, sparkThreads = 0) {
   const appDir = path.join(os.homedir(), 'Applications');
   fs.mkdirSync(appDir, { recursive: true });
   const fileName = `${safeName(item.name)}.AppImage`;
@@ -271,6 +271,7 @@ async function installAppImage(item, log, connections = 0, signal, splitKb = 64)
     dl = await downloader.download(item.install.appimage, dest, {
       connections,
       splitKb,
+      sparkThreads,
       signal,
       onProgress: (p) => {
         if (!p || p.done) return;
@@ -301,7 +302,7 @@ async function installAppImage(item, log, connections = 0, signal, splitKb = 64)
   return { ok: true, method: 'appimage', target: dest, bytes };
 }
 
-async function installDeb(item, log, connections = 0, signal, splitKb = 64) {
+async function installDeb(item, log, connections = 0, signal, splitKb = 64, sparkThreads = 0) {
   const plan = item.install || {};
   const url = plan.url;
   const pkg = plan.deb;
@@ -360,6 +361,7 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64) {
     downloader.download(url, dest, {
       connections: conns,
       splitKb,
+      sparkThreads,
       signal: sig,
       onLog: log,
       onProgress: (p) => {
@@ -638,7 +640,7 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64) {
   };
 }
 
-async function install(item, { log = () => {}, connections = 0, signal = null, splitKb = 64 } = {}) {
+async function install(item, { log = () => {}, connections = 0, signal = null, splitKb = 64, sparkThreads = 0 } = {}) {
   const plan = (item && item.install) || {};
 
   if (!isLinux) {
@@ -650,9 +652,9 @@ async function install(item, { log = () => {}, connections = 0, signal = null, s
     };
   }
 
-  if (plan.deb && plan.url) return installDeb(item, log, connections, signal, splitKb);
+  if (plan.deb && plan.url) return installDeb(item, log, connections, signal, splitKb, sparkThreads);
   if (plan.apt) return installApt(plan.apt, log);
-  if (plan.appimage) return installAppImage(item, log, connections, signal, splitKb);
+  if (plan.appimage) return installAppImage(item, log, connections, signal, splitKb, sparkThreads);
   if (plan.snap) {
     log(`› 通过 snap 安装 ${plan.snap}\n`);
     const res = await sh('pkexec', ['snap', 'install', plan.snap], log, 600000);

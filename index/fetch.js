@@ -11,6 +11,14 @@ const OUT = (() => {
 const fs = require('node:fs');
 const path = require('node:path');
 
+// 合并 GitHub 那条线的结果（由 fetch-github.js 产出），没有就只出星火
+const MERGE = (() => {
+  const i = process.argv.indexOf('--merge');
+  if (i > -1) return process.argv[i + 1];
+  const guess = path.join(path.dirname(path.resolve(OUT)), 'github.json');
+  return fs.existsSync(guess) ? guess : '';
+})();
+
 const UA = 'appdock-index/1.0 (+https://github.com/zsxydh/eggy-linux-app-shop)';
 
 async function getJson(url, retry = 2) {
@@ -109,11 +117,35 @@ function normalize(catKey, catZh, raw) {
   // 下载量高的排前面，前端默认顺序也好用
   apps.sort((a, b) => b.downloads - a.downloads);
 
+  const sources = ['spark'];
+  const categories = Object.fromEntries(keys.map((k) => [k, (cats[k] && cats[k].zh) || k]));
+
+  // GitHub 那批接在后面：它们已经按星数排好，星火仍按下载量排
+  if (MERGE) {
+    try {
+      const gh = JSON.parse(fs.readFileSync(MERGE, 'utf8'));
+      let merged = 0;
+      for (const item of Array.isArray(gh.apps) ? gh.apps : []) {
+        if (!item || !item.id || seen.has(item.id)) continue;
+        seen.add(item.id);
+        apps.push(item);
+        merged += 1;
+      }
+      if (merged) {
+        sources.push('github');
+        categories.github = 'GitHub 开源';
+        console.log('合并 GitHub 条目', merged);
+      }
+    } catch (e) {
+      console.warn('合并 GitHub 索引失败，忽略:', String(e.message));
+    }
+  }
+
   const payload = {
     generated_at: new Date().toISOString(),
-    sources: ['spark'],
+    sources,
     total: apps.length,
-    categories: Object.fromEntries(keys.map((k) => [k, (cats[k] && cats[k].zh) || k])),
+    categories,
     apps
   };
 

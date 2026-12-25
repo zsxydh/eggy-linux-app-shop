@@ -61,6 +61,7 @@ const SETTINGS_DEFAULTS = {
   turbo: true,
   downloadConnections: 256,
   downloadSplitKb: 64,
+  downloadSparkThreads: 32,
   trayResident: true,
   notifyUpdates: true,
   autoUpdateApps: false,
@@ -395,7 +396,8 @@ app.whenReady().then(() => {
     applyApps: (ids) =>
         installer.updatePackages(ids, () => {}, catalog ? catalog.list() : [], {
           connections: downloadConnections(),
-          splitKb: downloadSplitKb()
+          splitKb: downloadSplitKb(),
+      sparkThreads: downloadSparkThreads()
         }),
     focus: () => {
       if (!win || win.isDestroyed()) createWindow();
@@ -596,7 +598,8 @@ ipcMain.handle('sys:install', async (event, item) => {
     const result = await installer.install(item, {
       log,
       connections: downloadConnections(),
-      splitKb: downloadSplitKb()
+      splitKb: downloadSplitKb(),
+      sparkThreads: downloadSparkThreads()
     });
     if (!event.sender.isDestroyed()) event.sender.send('install:done', result);
     return result;
@@ -618,7 +621,8 @@ ipcMain.handle('apps:update', async (event, ids) => {
   try {
     return await installer.updatePackages(ids, log, catalog.list(), {
         connections: downloadConnections(),
-        splitKb: downloadSplitKb()
+        splitKb: downloadSplitKb(),
+      sparkThreads: downloadSparkThreads()
       });
   } catch (err) {
     return { ok: false, error: String((err && err.message) || err) };
@@ -720,6 +724,15 @@ function downloadConnections() {
 function downloadSplitKb() {
   const s = readSettings();
   return Math.max(64, Math.floor(Number(s.downloadSplitKb) || 0) || 64);
+}
+
+// 星火 CDN 单独的上限，和全局线程数分开配，方便单独试这个源
+function downloadSparkThreads() {
+  const s = readSettings();
+  if (!s.turbo) return 0;
+  const top = downloader.cap() || 1;
+  const want = Math.floor(Number(s.downloadSparkThreads) || 0) || 32;
+  return Math.max(1, Math.min(top, want));
 }
 
 ipcMain.handle('update:check', async () => checkSelfUpdate());
@@ -1056,7 +1069,8 @@ ipcMain.handle('component:install', async (event, id) => {
       onLog: log,
       onProgress,
       connections: downloadConnections(),
-      splitKb: downloadSplitKb()
+      splitKb: downloadSplitKb(),
+      sparkThreads: downloadSparkThreads()
     });
     return { ok: st.ready, item: st };
   } catch (err) {

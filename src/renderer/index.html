@@ -134,7 +134,21 @@
             <button class="btn" id="dl-split-save">保存</button>
           </div>
           <p class="cfg-note">剩余没下完的区间大于这个大小，才允许再切一刀、多开一条连接。调大能避免连接越切越碎。</p>
-          <p class="warp-out" style="margin:0;padding:0 2px;border:0;background:none">安装、更新、自身升级都走这条通道；星火 CDN 最高 32 条。</p>
+          <div class="api-row">
+            <span class="cfg-lbl">星火源线程</span>
+            <input
+              class="src-custom show"
+              id="dl-spark"
+              type="number"
+              min="1"
+              max="256"
+              step="1"
+              placeholder="1 – 256，默认 32"
+              spellcheck="false"
+            />
+            <button class="btn" id="dl-spark-save">保存</button>
+          </div>
+          <p class="cfg-note">只作用于星火 CDN，其他源照上面的线程数走。这个 CDN 按 IP 限并发，调高不一定更快，测试时可以往激进里试。</p>
         </div>
         <div class="turbo">
           <label class="turbo-head">

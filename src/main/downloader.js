@@ -13,8 +13,8 @@ const userData = () => process.env.APPDOCK_USERDATA || '';
 
 /**
  * 只有星火 CDN 需要特别对待：它按 IP 限并发，超了不报错、只是把连接排住，
- * 表现就是速度掉到 0 到 2 MB/s、卡在 99% 不动。这里封顶 32 条连接，
- * 分片阈值调大、关掉自动提速，避免越切越碎。其余源一律按设置里的全局值走。
+ * 表现就是速度掉到 0 到 2 MB/s、卡在 99% 不动。上限默认 32 条，可在设置里
+ * 单独改（方便拿这个源做激进测试）；其余源一律按设置里的全局值走。
  */
 const SPARK_TUNE = {
   label: '星火源',
@@ -76,7 +76,8 @@ async function download(url, dest, opts = {}) {
   const tune = tuneFor(url);
   // 星火只压上限，用户设得更小就按用户的；其它源完全按全局设置
   const globalWant = Math.max(0, Math.floor(Number(opts.connections) || 0));
-  const want = tune && globalWant ? Math.min(globalWant, tune.maxThreads) : globalWant;
+  const sparkMax = Math.max(1, Math.floor(Number(opts.sparkThreads) || 0) || SPARK_TUNE.maxThreads);
+  const want = tune && globalWant ? Math.min(globalWant, sparkMax) : globalWant;
   const splitKb = tune ? tune.splitKb : Math.max(64, Math.floor(Number(opts.splitKb) || 64));
   const info = py.status(userData());
   const say = (t) => {
@@ -95,7 +96,7 @@ async function download(url, dest, opts = {}) {
   const threads = want ? Math.max(1, Math.min(want, info.cap)) : 1;
   say(
     `[py] Ghost 引擎 · ${threads} 线程 · ${info.mode === 'native' ? '原生' : info.python}` +
-      (tune ? ` · ${tune.label}封顶 ${tune.maxThreads}/${splitKb}KB` : '') +
+      (tune ? ` · ${tune.label}封顶 ${sparkMax}/${splitKb}KB` : '') +
       '\n'
   );
 

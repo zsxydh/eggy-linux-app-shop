@@ -195,7 +195,7 @@ function svgIcon(name, cls) {
   return svg;
 }
 
-const CAT_FILES = { essential: 85, dev: 27, design: 51, media: 79, office: 68, network: 24, system: 88, game: 73, fav: 64, bundled: 37, myapps: 60 };
+const CAT_FILES = { essential: 85, dev: 27, design: 51, media: 79, office: 68, network: 24, system: 88, game: 73, fav: 64, bundled: 37, myapps: 60, github: 92 };
 function catGlyph(id, fallback) {
   const badge = el('span', 'cat-badge');
   const img = el('img', 'cat-img');
@@ -812,6 +812,10 @@ async function openSourceModal() {
     $('#dl-split').value = String(splitKb);
     $('#dl-split').disabled = !turbo;
   }
+  if ($('#dl-spark')) {
+    $('#dl-spark').value = String(Math.max(1, Math.floor(Number(settings.downloadSparkThreads)) || 32));
+    $('#dl-spark').disabled = !turbo;
+  }
   if ($('#proxy-input')) $('#proxy-input').value = settings.proxy || '';
   if ($('#auto-tr')) $('#auto-tr').checked = settings.autoTranslate !== false;
   if ($('#opt-tray')) $('#opt-tray').checked = settings.trayResident !== false;
@@ -1129,6 +1133,15 @@ if (__autoTr) __autoTr.addEventListener('change', (e) => {
     toast(`分片阈值 ${value} KB`);
   });
 
+  $('#dl-spark-save')?.addEventListener('click', async () => {
+    const raw = Number($('#dl-spark').value);
+    const limit = moduleInfo.cap || 1;
+    const value = Number.isFinite(raw) ? Math.max(1, Math.min(Math.max(limit, 1), Math.floor(raw))) : 32;
+    $('#dl-spark').value = String(value);
+    await window.api.settingsSet({ downloadSparkThreads: value });
+    toast(`星火源 ${value} 连接`);
+  });
+
   $('#comp-tr-install')?.addEventListener('click', async () => {
     const bar = $('#comp-tr-bar');
     resetConsole('下载本地翻译组件');
@@ -1182,6 +1195,7 @@ if (__autoTr) __autoTr.addEventListener('change', (e) => {
     const on = e.target.checked;
     $('#dl-conn').disabled = !on;
     if ($('#dl-split')) $('#dl-split').disabled = !on;
+    if ($('#dl-spark')) $('#dl-spark').disabled = !on;
     await window.api.settingsSet({ turbo: on });
     toast(on ? '已开启超高速下载' : '已关闭，改回按文件大小自适应');
   });
@@ -1198,6 +1212,7 @@ if (__autoTr) __autoTr.addEventListener('change', (e) => {
       $('#turbo-toggle').checked = false;
       $('#dl-conn').disabled = true;
       if ($('#dl-split')) $('#dl-split').disabled = true;
+      if ($('#dl-spark')) $('#dl-spark').disabled = true;
       toast('已走代理 ' + raw + '，超高速下载已关闭');
       return;
     }
@@ -1313,6 +1328,7 @@ if (__autoTr) __autoTr.addEventListener('change', (e) => {
       if ($('#turbo-toggle')) $('#turbo-toggle').checked = false;
       if ($('#dl-conn')) $('#dl-conn').disabled = true;
       if ($('#dl-split')) $('#dl-split').disabled = true;
+      if ($('#dl-spark')) $('#dl-spark').disabled = true;
       if ($('#warp-port')) $('#warp-port').value = String(res.port);
       const box = $('#warp-out');
       if (box) box.textContent = '本地代理：' + res.proxy;
