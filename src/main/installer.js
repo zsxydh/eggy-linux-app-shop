@@ -51,10 +51,22 @@ function sh(cmd, args, onLog, timeoutMs = 0) {
             finish({ code: -2, out: out + msg, err: 'timeout' });
           }, timeoutMs)
         : null;
+    // 命令输出按行记，但总量封顶：像 dpkg-query 一次吐十二万行，全灌进日志就没法看了
+    let loggedBytes = 0;
+    const LOG_CAP = 6000;
     const push = (buf) => {
       const s = buf.toString();
       out += s;
-      logger.write('sys', 'OUT', [s.replace(/\n+$/, '')]);
+      if (loggedBytes < LOG_CAP) {
+        loggedBytes += s.length;
+        for (const line of s.split(/\r?\n/)) {
+          if (!line.trim()) continue;
+          logger.write('sys', 'OUT', [line.length > 400 ? line.slice(0, 400) + ' …' : line]);
+        }
+        if (loggedBytes >= LOG_CAP) {
+          logger.write('sys', 'OUT', ['…输出过长，之后的内容不再记进文件（界面里照常显示）']);
+        }
+      }
       if (onLog) onLog(s);
     };
     child.stdout.on('data', push);
@@ -321,8 +333,9 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64) {
   log(`› 下载安装包 ${safe}.deb（临时目录 ${tmpDir}，可用 ${free >= 0 ? mbText(free) : '未知'}）\n`);
 
   // 目标大小要等引擎报了才知道，拿到就核对一次，不够就别白下
-  const ctrl = new AbortController();
-  const merged = signal && AbortSignal.any ? AbortSignal.any([signal, ctrl.signal]) : ctrl.signal;
+  // 每轮下载换一个 controller：卡住时 abort 才能真的掐断这一轮
+  let ctrl = new AbortController();
+  const merged = () => (signal && AbortSignal.any ? AbortSignal.any([signal, ctrl.signal]) : ctrl.signal);
   let shortSpace = '';
   let sizeChecked = false;
   let resumeNoted = false;
@@ -330,6 +343,19 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64) {
 
   let lastLog = 0;
   let declaredTotal = 0;
+  let lastGot = 0;
+  let stallSince = 0;
+  let needSmall = 0;
+  const STALL_MS = 12000;
+  // 小包用几十上百条连接反而更慢：分片细、握手多、尾部排队。按大小自动收一收。
+  const smallConns = (total) => {
+    const mb = total / 1048576;
+    if (mb <= 4) return 2;
+    if (mb <= 10) return 4;
+    if (mb <= 30) return 8;
+    if (mb <= 80) return 16;
+    return 0;
+  };
   const attempt = (conns, sig) =>
     downloader.download(url, dest, {
       connections: conns,
@@ -354,8 +380,26 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64) {
             ctrl.abort();
             return;
           }
+          const cap = smallConns(total);
+          if (cap && conns > cap) {
+            needSmall = cap;
+            log(`› 这个包只有 ${mbText(total)}，${conns} 条连接反而更慢，改成 ${cap} 条重下\n`);
+            ctrl.abort();
+            return;
+          }
         }
         if (total) lastPct = Math.floor((got / total) * 100);
+        // 看门狗：连着十几秒一个字节都没进来，就别干等了，换单连接把剩余部分续上
+        if (got > lastGot) {
+          lastGot = got;
+          stallSince = Date.now();
+        } else if (!stallSince) {
+          stallSince = Date.now();
+        } else if (Date.now() - stallSince > STALL_MS) {
+          log(`› 停在 ${lastPct}% 已经 ${Math.round(STALL_MS / 1000)} 秒没动静，改单连接续传\n`);
+          ctrl.abort();
+          return;
+        }
         const now = Date.now();
         if (now - lastLog < 1500 && !total) return;
         lastLog = now;
@@ -366,27 +410,37 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64) {
       }
     });
 
-  let dl;
-  try {
-    dl = await attempt(connections, merged);
-  } catch (e) {
-    const errText = String((e && e.message) || e);
-    // 尾部那一片在多连接下最容易被排队卡死：剩不到一成时改单连接续传补完，
-    // 比整包重下划算，也不会让用户对着 99% 干等。
-    if (!ctrl.signal.aborted && lastPct >= 90) {
-      log(`› 下到 ${lastPct}% 卡住（${errText}），改单连接把尾巴补完\n`);
-      try {
-        dl = await attempt(1, signal || undefined);
-        log('✓ 补尾完成\n');
-      } catch (e2) {
-        cleanPartial(dest);
-        return { ok: false, method: 'deb', error: shortSpace || String((e2 && e2.message) || e2) };
+  let dl = null;
+  let connsNow = connections;
+  const fail = (msg) => {
+    cleanPartial(dest);
+    return { ok: false, method: 'deb', error: msg };
+  };
+  for (let round = 0; round < 3; round += 1) {
+    ctrl = new AbortController();
+    try {
+      dl = await attempt(connsNow, merged());
+      break;
+    } catch (e) {
+      const errText = String((e && e.message) || e);
+      if (shortSpace) return fail(shortSpace);
+      if (needSmall) {
+        connsNow = needSmall;
+        needSmall = 0;
+        continue;
       }
-    } else {
-      cleanPartial(dest);
-      return { ok: false, method: 'deb', error: shortSpace || errText };
+      // 卡住了（看门狗触发、或引擎尾部报错）：只要有进度就续传补完，不必整包重下
+      if (round < 2 && (stallSince || lastPct >= 90) && lastPct > 0) {
+        connsNow = 1;
+        stallSince = 0;
+        lastGot = 0;
+        log(`› 已下 ${lastPct}%，剩下的用 1 条连接续上\n`);
+        continue;
+      }
+      return fail(errText);
     }
   }
+  if (!dl) return fail('下载没有成功');
   const { bytes, parts, seconds, engine } = dl;
   const secs = Math.max(0.1, Number(seconds) || 0);
   const mbSize = (Number(bytes) || 0) / 1048576;
@@ -409,7 +463,8 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64) {
     log(`› 文件不完整（${lost}），改单连接再补一次\n`);
     logger.write('deb', 'WARN', [lost]);
     try {
-      dl = await attempt(1, signal || undefined);
+      ctrl = new AbortController();
+      dl = await attempt(1, merged());
       onDisk = fs.statSync(dest).size;
     } catch (e) {
       cleanPartial(dest);
@@ -424,6 +479,7 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64) {
 
   // 先看包里声明的依赖，能提前告诉用户这包装不装得了
   let depends = '';
+  let realPkg = '';
   try {
     const meta = await sh('dpkg-deb', ['-I', dest], () => {});
     if (meta.code !== 0) {
@@ -434,7 +490,10 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64) {
         error: '这个 deb 打不开（dpkg-deb 读不了），包多半是坏的或者根本没下完'
       };
     }
-    const m = String(meta.out || '').match(/Depends:\s*(.+)/i);
+    const raw = String(meta.out || '');
+    const pm = raw.match(/^\s*Package:\s*(\S+)/im);
+    if (pm) realPkg = pm[1].trim();
+    const m = raw.match(/Depends:\s*(.+)/i);
     if (m) depends = m[1].trim();
   } catch (_) {}
 
@@ -452,21 +511,41 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64) {
 
   log('› 安装中，会弹出授权窗口\n');
 
+  const outOf = (r) => String((r && r.out) || '');
+  // 这些字样说明缺的依赖在源里根本找不到，再往下硬装只会留下半截包
+  const depBlocked = (t) =>
+    /Unable to locate package|not installable|unmet dependenc|not going to be installed|dependency problems|依赖关系|but it is not installed/i.test(
+      t
+    );
+  const depFail = (extra) => {
+    cleanPartial(dest);
+    return {
+      ok: false,
+      method: 'deb',
+      error: extra || '依赖装不上，停在这里了（没往系统里塞半成品）',
+      hint: depends
+        ? `它要的依赖是「${depends}」。星火里不少包是给 deepin / UOS 打的，Debian 上缺 deepin 专有组件（deepin-wine6-stable、spark-dwine-helper 这类），这是包本身的问题，不是下载出错。`
+        : '缺依赖，而软件源里找不到，装不了。'
+    };
+  };
+
   // apt 能顺带解决依赖，失败再退回 dpkg
   let res = await sh('pkexec', ['apt-get', 'install', '-y', dest], log, 600000);
   if (res.code !== 0) {
+    if (depBlocked(outOf(res))) return depFail();
     log('› apt 未成功，改用 dpkg 直接安装\n');
     res = await sh('pkexec', ['dpkg', '-i', dest], log, 300000);
-  }
-  if (res.code !== 0) {
-    log('› 尝试补齐依赖后重试\n');
-    await sh('pkexec', ['apt-get', 'install', '-f', '-y'], log, 600000);
-    res = await sh('pkexec', ['dpkg', '-i', dest], log, 300000);
+    if (res.code !== 0 && depBlocked(outOf(res))) {
+      // dpkg 已经把文件摊开了但配置不了，必须清掉，否则系统一直报 broken
+      log('› 依赖没满足，把这次半装的内容清掉\n');
+      if (realPkg) await sh('pkexec', ['dpkg', '--purge', realPkg], log, 120000);
+      return depFail('依赖缺失，装不上；已经把这次半装的包清掉了');
+    }
   }
 
   cleanPartial(dest);
 
-  if (res.code === 0) return { ok: true, method: 'deb', target: pkg, bytes };
+  if (res.code === 0) return { ok: true, method: 'deb', target: realPkg || pkg, bytes };
 
   // 从输出里挑出真正的错误行，别让用户对着一屏乱码猜
   const tail = String(res.out || '')
@@ -482,7 +561,7 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64) {
     error: `安装退出码 ${res.code}${tail ? '：' + tail : ''}`,
     hint: depends
       ? `这个包的依赖是「${depends}」。星火里不少包是给 deepin / UOS 打的，Debian 或 Ubuntu 上缺 deepin 专有组件，装不进去是包本身的问题，不是下载出错。`
-      : '可能是缺少依赖或被系统策略拦截，可手动执行 sudo apt install -f 修依赖。'
+      : '缺依赖，而软件源里找不到，装不了。'
   };
 }
 
