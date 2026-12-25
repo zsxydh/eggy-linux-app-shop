@@ -145,7 +145,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--split-kb", type=int, default=64, help="分片切分阈值（KB），下限 64")
     parser.add_argument("--profile", default="", help="TLS/HTTP2 指纹，如 raw / chrome136")
     parser.add_argument("--no-accel", action="store_true", help="关闭上游的自动提速（默认开启）")
+    parser.add_argument(
+        "--log-level",
+        default="",
+        help="把引擎自身日志打到 stderr，级别 trace/debug/info/warning/error；不填则完全静默",
+    )
     args = parser.parse_args(argv)
+
+    if args.log_level:
+        from loguru import logger as _lg
+
+        _lg.add(
+            sys.stderr,
+            level=args.log_level.upper(),
+            format="{time:HH:mm:ss} | {level: <7} | {message}",
+            backtrace=False,
+            diagnose=False,
+        )
 
     if args.split_kb > 0:
         cfg.maxReassignSize.set(max(64, args.split_kb))

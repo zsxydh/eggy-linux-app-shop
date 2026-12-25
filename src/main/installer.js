@@ -11,7 +11,7 @@ let activeChild = null;
 
 /* ---------------- 命令执行 ---------------- */
 
-function sh(cmd, args, onLog) {
+function sh(cmd, args, onLog, timeoutMs = 0) {
   return new Promise((resolve) => {
     if (onLog) onLog(`$ ${cmd} ${args.join(' ')}\n`);
     let child;
@@ -25,6 +25,26 @@ function sh(cmd, args, onLog) {
     }
     activeChild = child;
     let out = '';
+    let settled = false;
+    const finish = (r) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      activeChild = null;
+      resolve(r);
+    };
+    // 提权类命令会一直等授权窗口：没人点就永远不返回，界面看着就是"卡在 99%"
+    const timer =
+      timeoutMs > 0
+        ? setTimeout(() => {
+            const msg = `\n[超时] ${Math.round(timeoutMs / 1000)} 秒没有返回，已中止\n`;
+            if (onLog) onLog(msg);
+            try {
+              child.kill('SIGTERM');
+            } catch (_) {}
+            finish({ code: -2, out: out + msg, err: 'timeout' });
+          }, timeoutMs)
+        : null;
     const push = (buf) => {
       const s = buf.toString();
       out += s;
@@ -32,14 +52,8 @@ function sh(cmd, args, onLog) {
     };
     child.stdout.on('data', push);
     child.stderr.on('data', push);
-    child.on('error', (err) => {
-      activeChild = null;
-      resolve({ code: -1, out, err: String(err.message) });
-    });
-    child.on('close', (code) => {
-      activeChild = null;
-      resolve({ code, out, err: '' });
-    });
+    child.on('error', (err) => finish({ code: -1, out, err: String(err.message) }));
+    child.on('close', (code) => finish({ code, out, err: '' }));
   });
 }
 
@@ -68,7 +82,7 @@ async function ensureAuth(log = () => {}) {
     };
   }
   log('› 先请求系统授权，会弹出授权窗口\n');
-  const r = await sh('pkexec', ['true'], log);
+  const r = await sh('pkexec', ['true'], log, 60000);
   if (r.code !== 0) return { ok: false, error: '未取得授权，更新已取消' };
   return { ok: true };
 }
@@ -107,11 +121,11 @@ async function ensureDeps(pkgs, log = () => {}) {
   if (!want.length) return { ok: true, installed: [] };
   if (!isLinux) return { ok: false, error: '仅 Linux 可用' };
   log('› 补装依赖：' + want.join(' ') + '\n');
-  let res = await sh('pkexec', ['apt-get', 'install', '-y', ...want], log);
+  let res = await sh('pkexec', ['apt-get', 'install', '-y', ...want], log, 600000);
   if (res.code !== 0) {
     log('› 先刷新软件源再试一次\n');
-    await sh('pkexec', ['apt-get', 'update'], log);
-    res = await sh('pkexec', ['apt-get', 'install', '-y', ...want], log);
+    await sh('pkexec', ['apt-get', 'update'], log, 600000);
+    res = await sh('pkexec', ['apt-get', 'install', '-y', ...want], log, 600000);
   }
   if (res.code === 0) return { ok: true, installed: want };
   return {
@@ -219,7 +233,7 @@ async function installApt(pkg, log) {
     };
   }
   log(`› 通过 apt 安装 ${pkg}（会弹出授权窗口）\n`);
-  const res = await sh('pkexec', ['apt-get', 'install', '-y', pkg], log);
+  const res = await sh('pkexec', ['apt-get', 'install', '-y', pkg], log, 600000);
   if (res.code === 0) return { ok: true, method: 'apt', target: pkg };
   return { ok: false, method: 'apt', error: `apt 退出码 ${res.code}`, hint: `可尝试手动执行 sudo apt install ${pkg}` };
 }
@@ -379,22 +393,22 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64) {
       .filter((n) => n && !n.startsWith('${'));
     if (names.length) {
       log('› 包声明依赖：' + names.join(' ') + '，先尝试补装\n');
-      await sh('pkexec', ['apt-get', 'install', '-y', ...names], log);
+      await sh('pkexec', ['apt-get', 'install', '-y', ...names], log, 600000);
     }
   }
 
   log('› 安装中，会弹出授权窗口\n');
 
   // apt 能顺带解决依赖，失败再退回 dpkg
-  let res = await sh('pkexec', ['apt-get', 'install', '-y', dest], log);
+  let res = await sh('pkexec', ['apt-get', 'install', '-y', dest], log, 600000);
   if (res.code !== 0) {
     log('› apt 未成功，改用 dpkg 直接安装\n');
-    res = await sh('pkexec', ['dpkg', '-i', dest], log);
+    res = await sh('pkexec', ['dpkg', '-i', dest], log, 300000);
   }
   if (res.code !== 0) {
     log('› 尝试补齐依赖后重试\n');
-    await sh('pkexec', ['apt-get', 'install', '-f', '-y'], log);
-    res = await sh('pkexec', ['dpkg', '-i', dest], log);
+    await sh('pkexec', ['apt-get', 'install', '-f', '-y'], log, 600000);
+    res = await sh('pkexec', ['dpkg', '-i', dest], log, 300000);
   }
 
   cleanPartial(dest);
@@ -436,7 +450,7 @@ async function install(item, { log = () => {}, connections = 0, signal = null, s
   if (plan.appimage) return installAppImage(item, log, connections, signal, splitKb);
   if (plan.snap) {
     log(`› 通过 snap 安装 ${plan.snap}\n`);
-    const res = await sh('pkexec', ['snap', 'install', plan.snap], log);
+    const res = await sh('pkexec', ['snap', 'install', plan.snap], log, 600000);
     return res.code === 0
       ? { ok: true, method: 'snap', target: plan.snap }
       : { ok: false, method: 'snap', error: `snap 退出码 ${res.code}` };
@@ -516,21 +530,21 @@ async function uninstall(item, { log = () => {} } = {}) {
   }
   if (plan.deb) {
     log(`› 卸载 ${plan.deb}\n`);
-    const res = await sh('pkexec', ['apt-get', 'remove', '-y', plan.deb], log);
+    const res = await sh('pkexec', ['apt-get', 'remove', '-y', plan.deb], log, 600000);
     return res.code === 0
       ? { ok: true, method: 'deb', target: plan.deb }
       : { ok: false, method: 'deb', error: `apt-get 退出码 ${res.code}` };
   }
   if (plan.apt) {
     log(`› 卸载 ${plan.apt}\n`);
-    const res = await sh('pkexec', ['apt-get', 'remove', '-y', plan.apt], log);
+    const res = await sh('pkexec', ['apt-get', 'remove', '-y', plan.apt], log, 600000);
     return res.code === 0
       ? { ok: true, method: 'apt', target: plan.apt }
       : { ok: false, method: 'apt', error: `apt-get 退出码 ${res.code}` };
   }
   if (plan.snap) {
     log(`› 卸载 ${plan.snap}\n`);
-    const res = await sh('pkexec', ['snap', 'remove', plan.snap], log);
+    const res = await sh('pkexec', ['snap', 'remove', plan.snap], log, 600000);
     return res.code === 0
       ? { ok: true, method: 'snap', target: plan.snap }
       : { ok: false, method: 'snap', error: `snap 退出码 ${res.code}` };

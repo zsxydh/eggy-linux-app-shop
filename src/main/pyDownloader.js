@@ -42,7 +42,7 @@ function installedBinary(userDataDir) {
 }
 
 /** 引擎版本戳：run.py 的命令行协议一变就要往上加，老目录会被判成需要重装 */
-const ENGINE_VERSION = '6';
+const ENGINE_VERSION = '7';
 const STAMP_NAME = '.engine-version';
 
 function readStamp(userDataDir) {
@@ -308,6 +308,8 @@ function download(url, dest, opts = {}) {
     ];
     // 自动提速会不停把慢分片再切碎，星火那种按 IP 限并发的源上越切越堵
     if (!accel) tail.push('--no-accel');
+    const logLevel = String(process.env.APPDOCK_DL_LOG_LEVEL || '').trim();
+    if (rawDebug() && logLevel) tail.push('--log-level', logLevel);
     const args = native ? tail : [info.script, ...tail];
     const dbgLog = openDebugLog(userDataDir);
     const initialRawDebug = rawDebug();
@@ -422,7 +424,9 @@ function download(url, dest, opts = {}) {
 
     // 原样透传，不过滤不改写：解析逻辑照旧走上面的监听器
     if (initialRawDebug) {
-      child.stdout.on('data', (c) => dbg(c.toString()));
+      const lv = String(process.env.APPDOCK_DL_LOG_LEVEL || 'info').toLowerCase();
+      const traceJson = lv === 'info' || lv === 'debug' || lv === 'trace';
+      if (traceJson) child.stdout.on('data', (c) => dbg(c.toString()));
       child.stderr.on('data', (c) => dbg(c.toString()));
     }
 

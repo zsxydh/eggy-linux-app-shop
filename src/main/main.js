@@ -18,12 +18,26 @@ const DATA_FILE = path.join(__dirname, '..', 'data', 'apps.json');
 app.setPath('userData', path.join(app.getPath('appData'), 'AppDock'));
 const isDev = process.argv.includes('--dev');
 
-// --debug-dl：把引擎的时间戳原始事件原样打到终端并落一份 jsonl，
-// 用来确认到底跑的是哪个二进制、参数是什么、引擎自己报了些什么。
-const isDebugDl = process.argv.includes('--debug-dl') || process.env.APPDOCK_DL_DEBUG === '1';
+// --debug-dl[=info|warn|error|debug]：把引擎的时间戳原始事件、引擎自身日志、
+// 以及安装流程每一步都打到终端并落一份 jsonl，用来确认到底卡在哪一步。
+const dlDebugArg = process.argv.find((a) => a === '--debug-dl' || a.startsWith('--debug-dl='));
+const isDebugDl = Boolean(dlDebugArg) || process.env.APPDOCK_DL_DEBUG === '1';
 if (isDebugDl) {
+  const rawLv = (dlDebugArg && dlDebugArg.includes('=') ? dlDebugArg.split('=')[1] : '') || '';
+  const lv = (rawLv || process.env.APPDOCK_DL_LOG_LEVEL || 'info').toLowerCase();
   process.env.APPDOCK_DL_DEBUG = '1';
-  console.log('[debug] 下载原始事件已开启：引擎 stdout/stderr 原样输出');
+  process.env.APPDOCK_DL_LOG_LEVEL = lv;
+  console.log(`[debug] 下载原始事件已开启 · 引擎日志级别 ${lv}`);
+}
+
+// 安装/更新流程的每一步既进界面控制台，调试时也原样打到终端，
+// 卡在哪一步（下载、授权、apt、dpkg）一眼能看出来
+function pushInstallLog(event, text) {
+  const s = String(text);
+  if (isDebugDl) {
+    for (const line of s.split('\n')) if (line.trim()) console.log('[flow] ' + line);
+  }
+  if (event && event.sender && !event.sender.isDestroyed()) event.sender.send('install:log', s);
 }
 
 let win = null;
@@ -459,7 +473,7 @@ ipcMain.handle('sys:tools', async () => installer.detectTools());
 ipcMain.handle('sys:checkEnv', async () => installer.checkEnv());
 ipcMain.handle('sys:ensureDeps', async (event, pkgs) => {
   const log = (text) => {
-    if (!event.sender.isDestroyed()) event.sender.send('install:log', String(text));
+    pushInstallLog(event, text);
   };
   try {
     return await installer.ensureDeps(pkgs, log);
@@ -488,7 +502,7 @@ ipcMain.handle('module:status', async () => {
 // 随包缺了才去 Release 拉 zip，全程不需要用户挑文件
 ipcMain.handle('module:install', async (event) => {
   const log = (text) => {
-    if (!event.sender.isDestroyed()) event.sender.send('install:log', String(text));
+    pushInstallLog(event, text);
   };
   try {
     const info = await downloader.autoInstall(app.getPath('userData'), { onLog: log });
@@ -544,7 +558,7 @@ ipcMain.handle('module:uninstall', async () => {
 
 ipcMain.handle('sys:install', async (event, item) => {
   const log = (text) => {
-    if (!event.sender.isDestroyed()) event.sender.send('install:log', String(text));
+    pushInstallLog(event, text);
   };
   try {
     const result = await installer.install(item, {
@@ -567,7 +581,7 @@ ipcMain.handle('apps:updates', async () => installer.listUpdates(catalog.list())
 
 ipcMain.handle('apps:update', async (event, ids) => {
   const log = (text) => {
-    if (!event.sender.isDestroyed()) event.sender.send('install:log', String(text));
+    pushInstallLog(event, text);
   };
   try {
     return await installer.updatePackages(ids, log, catalog.list(), {
@@ -581,7 +595,7 @@ ipcMain.handle('apps:update', async (event, ids) => {
 
 ipcMain.handle('sys:uninstall', async (event, item) => {
   const log = (text) => {
-    if (!event.sender.isDestroyed()) event.sender.send('install:log', String(text));
+    pushInstallLog(event, text);
   };
   try {
     const result = await installer.uninstall(item, { log });
@@ -681,7 +695,7 @@ ipcMain.handle('update:check', async () => checkSelfUpdate());
 // 下载新版 deb 并交给系统安装器，走的是和装应用同一条链路
 ipcMain.handle('update:install', async (event, url) => {
   const log = (text) => {
-    if (!event.sender.isDestroyed()) event.sender.send('install:log', String(text));
+    pushInstallLog(event, text);
   };
   try {
     const target = String(url || '');
@@ -765,7 +779,7 @@ ipcMain.handle('warp:install', async (event) => {
     return { ok: false, out: 'Cloudflare WARP 只能在 Linux 上安装，当前系统是 ' + process.platform + '。' };
   }
   const log = (t) => {
-    if (event && event.sender && !event.sender.isDestroyed()) event.sender.send('install:log', String(t));
+    pushInstallLog(event, t);
   };
   const run = (cmd, args) => new Promise((resolve) => {
     execFile(cmd, args, { timeout: 900000, maxBuffer: 8 << 20 }, (err, stdout, stderr) => {
@@ -910,7 +924,7 @@ ipcMain.handle('warp:run', async (event, cmd) => {
   if (!WARP_ALLOWED.has(label)) return { ok: false, out: '不允许的命令' };
   const args = portMatch ? ['proxy', 'port', portMatch[1]] : c.split(/\s+/);
   const log = (t) => {
-    if (event && event.sender && !event.sender.isDestroyed()) event.sender.send('install:log', String(t));
+    pushInstallLog(event, t);
   };
   return warpExec(args, { log });
 });
@@ -918,7 +932,7 @@ ipcMain.handle('warp:run', async (event, cmd) => {
 // 状态只回一句话，不把原文甩给用户
 ipcMain.handle('warp:status', async (event) => {
   const log = (t) => {
-    if (event && event.sender && !event.sender.isDestroyed()) event.sender.send('install:log', String(t));
+    pushInstallLog(event, t);
   };
   const r = await warpExec(['status'], { log });
   const text = String(r.out || '');
@@ -932,7 +946,7 @@ ipcMain.handle('warp:status', async (event) => {
 // 注册设备：成功就报账号类型，失败交给上层统一提示
 ipcMain.handle('warp:register', async (event) => {
   const log = (t) => {
-    if (event && event.sender && !event.sender.isDestroyed()) event.sender.send('install:log', String(t));
+    pushInstallLog(event, t);
   };
   const r = await warpExec(['registration', 'new'], { log, timeout: 120000 });
   const text = String(r.out || '');
@@ -949,7 +963,7 @@ ipcMain.handle('warp:register', async (event) => {
 // 一条龙开本地代理。只用 mode proxy，绝不碰 mode warp（那是全局，会把整台机器的流量都卷进去）
 ipcMain.handle('warp:proxyOn', async (event, port) => {
   const log = (t) => {
-    if (event && event.sender && !event.sender.isDestroyed()) event.sender.send('install:log', String(t));
+    pushInstallLog(event, t);
   };
   const p = Math.max(1, Math.min(65535, Math.floor(Number(port) || 40000)));
   const mode = await warpExec(['mode', 'proxy'], { log });
@@ -970,7 +984,7 @@ ipcMain.handle('warp:proxyOn', async (event, port) => {
 
 ipcMain.handle('warp:proxyOff', async (event) => {
   const log = (t) => {
-    if (event && event.sender && !event.sender.isDestroyed()) event.sender.send('install:log', String(t));
+    pushInstallLog(event, t);
   };
   const r = await warpExec(['disconnect'], { log });
   const ok = r.ok || /success|already|disconnected/i.test(r.out);
@@ -990,7 +1004,7 @@ ipcMain.handle('component:status', async () => {
 
 ipcMain.handle('component:install', async (event, id) => {
   const log = (text) => {
-    if (!event.sender.isDestroyed()) event.sender.send('install:log', String(text));
+    pushInstallLog(event, text);
   };
   let last = 0;
   const onProgress = (p) => {
