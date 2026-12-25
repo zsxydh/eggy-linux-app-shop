@@ -121,7 +121,7 @@ function normalize(catKey, catZh, raw) {
   const categories = Object.fromEntries(keys.map((k) => [k, (cats[k] && cats[k].zh) || k]));
 
   // GitHub 那批接在后面：它们已经按星数排好，星火仍按下载量排
-  if (MERGE) {
+  if (MERGE && fs.existsSync(MERGE)) {
     try {
       const gh = JSON.parse(fs.readFileSync(MERGE, 'utf8'));
       let merged = 0;

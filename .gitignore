@@ -21,3 +21,7 @@ __pycache__/
 Ghost-Downloader-3/
 build/translate-payload/
 build/eggy-translate-*.zip
+
+# 索引中间产物与成品（成品发 Release，不进仓库）
+index/.raw/
+index/catalog_merged.json.gz

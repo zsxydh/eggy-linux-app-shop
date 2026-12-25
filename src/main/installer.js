@@ -223,6 +223,23 @@ function safeName(s) {
   return String(s).replace(/[^\w.\-]+/g, '-');
 }
 
+// 单引号安全转义，root 脚本里拼路径和包名都走它
+const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+
+// 装任何东西之前先清掉停在半装状态（iF/iU/iH）的包：
+// 上次装失败的残包会把整个 dpkg 库拖成 broken，之后连普通安装都会被连坐。
+// dpkg / apt / libc / init / 内核这些关键包一律不碰。
+function cleanBadLines(exclude) {
+  return [
+    `BAD=$(dpkg-query -W -f='\${db:Status-Abbrev} \${Package}\\n' 2>/dev/null | awk '$1 ~ /^.F|^.U|^.H/ {print $2}' | grep -vxE 'dpkg|apt|apt-get|libc6|base-files|libc-bin|init|systemd|linux-image.*|linux-headers.*' | grep -vx ${shq(exclude || '__none__')} | tr '\\n' ' ')`,
+    'if [ -n "$BAD" ]; then',
+    '  echo "APPDOCK_BAD=$BAD"',
+    '  dpkg --purge $BAD >/dev/null 2>&1',
+    '  echo "APPDOCK_RC purgebad=$?"',
+    'fi'
+  ];
+}
+
 function writeDesktopEntry(name, execPath, iconPath) {
   const dir = path.join(os.homedir(), '.local', 'share', 'applications');
   fs.mkdirSync(dir, { recursive: true });
@@ -251,10 +268,32 @@ async function installApt(pkg, log) {
       hint: `请改用终端执行：sudo apt install ${pkg}`
     };
   }
-  log(`› 通过 apt 安装 ${pkg}（会弹出授权窗口）\n`);
-  const res = await sh('pkexec', ['apt-get', 'install', '-y', pkg], log, 600000);
-  if (res.code === 0) return { ok: true, method: 'apt', target: pkg };
-  return { ok: false, method: 'apt', error: `apt 退出码 ${res.code}`, hint: `可尝试手动执行 sudo apt install ${pkg}` };
+  // apt-fast 是 apt 的多线程前端，装了就用它，没装就退回 apt-get
+  const probe = await sh('sh', ['-c', 'command -v apt-fast'], () => {}, 8000);
+  const exe = probe.code === 0 && String(probe.out || '').trim() ? 'apt-fast' : 'apt-get';
+  log(`› 通过 ${exe} 安装 ${pkg}（只弹一次授权窗口）\n`);
+
+  const script = [
+    'export DEBIAN_FRONTEND=noninteractive',
+    ...cleanBadLines(pkg),
+    `${exe} install -y ${shq(pkg)}`,
+    'APPDOCK_APT=$?',
+    'echo "APPDOCK_RC apt=$APPDOCK_APT"'
+  ].join('\n');
+
+  const res = await sh('pkexec', ['/bin/sh', '-c', script], log, 900000, `$ pkexec ${exe} install ${pkg}`);
+  const out = String(res.out || '');
+  const rc = (out.match(/APPDOCK_RC apt=(\d+)/) || [])[1];
+  const bad = ((out.match(/APPDOCK_BAD=([^\n]*)/) || [])[1] || '').trim();
+  if (bad) log(`› 顺手清掉了系统里装坏的包：${bad}\n`);
+  if (rc === '0') return { ok: true, method: 'apt', target: pkg };
+  if (res.code === -2) return { ok: false, method: 'apt', error: '安装超时，授权窗口没有响应' };
+  return {
+    ok: false,
+    method: 'apt',
+    error: `apt 退出码 ${rc || res.code}`,
+    hint: `可尝试手动执行 sudo ${exe} install ${pkg}`
+  };
 }
 
 async function installAppImage(item, log, connections = 0, signal, splitKb = 64, sparkThreads = 0) {
@@ -516,7 +555,6 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64, spar
 
   // 整段安装只用一次提权：干活的脚本一次性交给 root shell，
   // 不再 apt 一次、dpkg 一次、修依赖再一次地反复弹授权。
-  const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
   const depNames = depends
     ? depends
         .split(',')
@@ -527,14 +565,7 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64, spar
 
   const script = [
     'export DEBIAN_FRONTEND=noninteractive',
-    // 先把卡在中间状态（iF/iU/iH）的包清掉：上一次装失败留下的半截包会把
-    // 整个 dpkg 数据库拖成 broken，之后连装这么普通的包都会被它连坐。
-    `BAD=$(dpkg-query -W -f='\${db:Status-Abbrev} \${Package}\\n' 2>/dev/null | awk '$1 ~ /^.F|^.U|^.H/ {print $2}' | grep -vxE 'dpkg|apt|apt-get|libc6|base-files|libc-bin|init|systemd|linux-image.*|linux-headers.*' | grep -vx ${shq(realPkg || '__none__')} | tr '\\n' ' ')`,
-    'if [ -n "$BAD" ]; then',
-    '  echo "APPDOCK_BAD=$BAD"',
-    '  dpkg --purge $BAD >/dev/null 2>&1',
-    '  echo "APPDOCK_RC purgebad=$?"',
-    'fi',
+    ...cleanBadLines(realPkg),
     // 再空跑一遍解析依赖
     `if apt-get install -s -y ${shq(dest)} >/dev/null 2>&1; then`,
     `  apt-get install -y ${shq(dest)}`,
@@ -548,7 +579,7 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64, spar
     ...(realPkg
       ? [
           '    if [ "$APPDOCK_DPKG" -ne 0 ]; then',
-          `      st=$(dpkg-query -W -f='\\${Status}' ${shq(realPkg)} 2>/dev/null || true)`,
+          `      st=$(dpkg-query -W -f='\${Status}' ${shq(realPkg)} 2>/dev/null || true)`,
           '      case "$st" in',
           '        *installed*) ;;',
           `        *) dpkg --purge ${shq(realPkg)} >/dev/null 2>&1 && echo "APPDOCK_RC purged=1" ;;`,
@@ -652,8 +683,9 @@ async function install(item, { log = () => {}, connections = 0, signal = null, s
     };
   }
 
-  if (plan.deb && plan.url) return installDeb(item, log, connections, signal, splitKb, sparkThreads);
+  // 系统源里直接有包名的先走 apt：依赖自动解决，装完还能随系统更新
   if (plan.apt) return installApt(plan.apt, log);
+  if (plan.deb && plan.url) return installDeb(item, log, connections, signal, splitKb, sparkThreads);
   if (plan.appimage) return installAppImage(item, log, connections, signal, splitKb, sparkThreads);
   if (plan.snap) {
     log(`› 通过 snap 安装 ${plan.snap}\n`);

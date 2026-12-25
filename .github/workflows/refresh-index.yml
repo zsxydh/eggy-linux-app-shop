@@ -1,17 +1,29 @@
 name: refresh-index
 
+# 中央编译机：每天把几个源抓齐、去重合并成一张成品索引，发到 Release 的 index 标签下。
+# 客户端只下这个 gz，不在本地做聚合，也不往仓库里塞大文件。
+
 on:
   schedule:
-    # 每 6 小时刷新一次星火索引
-    - cron: '0 */6 * * *'
+    - cron: '17 3 * * *'
   workflow_dispatch:
+    inputs:
+      skip:
+        description: '跳过的源（逗号分隔：spark,github,pkgcat）'
+        required: false
+        default: ''
 
 permissions:
   contents: write
 
+concurrency:
+  group: refresh-index
+  cancel-in-progress: false
+
 jobs:
   refresh:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
@@ -19,35 +31,33 @@ jobs:
         with:
           node-version: '20'
 
-      - name: 抓取星火全库
-        run: node index/fetch.js --out index/apps.json
-
-      - name: 抓取 GitHub 上带 deb 的开源项目
+      - name: 抓取并合并所有源
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_MAX_REPOS: '240'
-        run: node index/fetch-github.js --out index/github.json
-
-      - name: 合并成单一索引
-        run: node index/fetch.js --out index/apps.json --merge index/github.json
+          GH_MAX_REPOS: '260'
+          PKGCAT_MAX_APPS: '2600'
+          PKGCAT_CONCURRENCY: '8'
+          SKIP_SOURCES: ${{ github.event.inputs.skip }}
+        run: node index/pipeline.js --out index/catalog_merged.json.gz
 
       - name: 校验产物
         run: |
           node -e "
-          const j=require('./index/apps.json');
-          if(!j.apps||j.apps.length<500) { console.error('条目过少：', j.apps&&j.apps.length); process.exit(1); }
-          const gh=j.apps.filter(a=>a.source==='github').length;
-          console.log('索引条目', j.apps.length, '其中 GitHub', gh);
+          const fs=require('fs'),zlib=require('zlib');
+          const j=JSON.parse(zlib.gunzipSync(fs.readFileSync('index/catalog_merged.json.gz')).toString('utf8'));
+          const apt=j.apps.filter(a=>(a.offers||[]).some(o=>o.kind==='apt')).length;
+          const deb=j.apps.filter(a=>(a.offers||[]).some(o=>o.kind==='deb')).length;
+          console.log('条目', j.apps.length, '| apt 可装', apt, '| deb 直链', deb, '| 源', j.sources.join(','));
+          if(!j.apps||j.apps.length<500) { console.error('条目过少'); process.exit(1); }
+          if(apt<50) { console.error('apt 条目过少'); process.exit(1); }
+          if(deb<50) { console.error('deb 条目过少'); process.exit(1); }
           "
 
-      - name: 提交变化
+      - name: 发布到 Release（滚动 tag index）
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          git config user.name "eggy-index-bot"
-          git config user.email "bot@users.noreply.github.com"
-          git add index/apps.json index/github.json
-          if git diff --staged --quiet; then
-            echo "索引无变化"
-          else
-            git commit -m "chore(index): 刷新索引 $(date -u '+%Y-%m-%d %H:%M')"
-            git push
-          fi
+          gh release view index >/dev/null 2>&1 || \
+            gh release create index --title "应用索引（滚动更新）" --notes "由 GitHub Actions 自动生成的合并索引，客户端启动时拉这个文件，请勿手动删除。" --latest=false
+          gh release upload index index/catalog_merged.json.gz --clobber
+          gh release view index --json assets --jq '.assets[] | "\(.name) \(.size) bytes"'

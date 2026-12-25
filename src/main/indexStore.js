@@ -11,14 +11,19 @@
  */
 
 const fs = require('node:fs');
+const zlib = require('node:zlib');
 const path = require('node:path');
 
-// 多源回退：Worker 自定义域名 → jsDelivr → gh 代理
+/**
+ * 多源回退。重活全在 GitHub Actions 里做完了，客户端只下这张成品索引：
+ * 优先 Release 上的 catalog_merged.json.gz，国内慢就走 gh 代理，
+ * 最后才是仓库里那份不分源的 apps.json。
+ */
 const SOURCES = [
-  'https://eggy.jky.ccwu.cc',
-  'https://eggy.codeblock.cc.cd',
+  'https://github.com/zsxydh/eggy-linux-app-shop/releases/download/index/catalog_merged.json.gz',
+  'https://gh-proxy.com/https://github.com/zsxydh/eggy-linux-app-shop/releases/download/index/catalog_merged.json.gz',
   'https://cdn.jsdelivr.net/gh/zsxydh/eggy-linux-app-shop@main/index/apps.json',
-  'https://gh-proxy.com/https://raw.githubusercontent.com/zsxydh/eggy-linux-app-shop/main/index/apps.json'
+  'https://eggy.jky.ccwu.cc'
 ];
 
 const UA = 'AppDock/1.0 (+linux app store)';
@@ -36,22 +41,28 @@ const CAT_MAP = {
   development: 'dev',
   themes: 'design',
   tools: 'essential',
+  github: 'essential',
   others: 'system'
 };
 
 let nodeFetchTimeout = null;
 
-async function fetchJson(url, timeout = 12000) {
+async function fetchJson(url, timeout = 20000) {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeout);
   try {
     const res = await fetch(url, {
-      headers: { 'user-agent': UA, accept: 'application/json' },
+      headers: { 'user-agent': UA, accept: 'application/json, */*' },
       redirect: 'follow',
       signal: ctl.signal
     });
     if (!res.ok) throw new Error('HTTP ' + res.status);
-    const text = await res.text();
+    const buf = Buffer.from(await res.arrayBuffer());
+    // gzip 看魔数就行，不依赖 URL 后缀和 content-encoding
+    const text =
+      buf.length > 2 && buf[0] === 0x1f && buf[1] === 0x8b
+        ? zlib.gunzipSync(buf).toString('utf8')
+        : buf.toString('utf8');
     const data = JSON.parse(text);
     if (!data || !Array.isArray(data.apps) || !data.apps.length) throw new Error('empty index');
     return data;
@@ -108,23 +119,32 @@ class IndexStore {
   list() {
     const out = [];
     for (const a of this.data.apps || []) {
-      if (!a || !a.pkg) continue;
+      if (!a) continue;
+      const offers = Array.isArray(a.offers) ? a.offers : [];
+      // 有系统包名的优先走 apt，装完能跟着系统更新；没有再退回 deb 直链
+      const apt = offers.find((o) => o && o.kind === 'apt' && o.pkg);
+      const deb = offers.find((o) => o && o.kind === 'deb' && o.url);
+      const pkg = (apt && apt.pkg) || (deb && deb.pkg) || a.pkg || '';
+      if (!pkg) continue;
+      const downloadUrl = (deb && deb.url) || a.download_url || '';
+      if (!apt && !downloadUrl) continue;
+
       const cat = CAT_MAP[a.cat] || 'system';
       out.push({
-        id: a.id,
-        name: a.name,
+        id: a.id || 'app:' + pkg,
+        name: a.name || a.name_zh || pkg,
         cn: a.author || '',
         desc: a.summary || '',
         long: a.summary || '',
         cats: [cat],
         tags: [],
-        install: { deb: a.pkg, url: a.download_url },
+        install: apt ? { apt: apt.pkg } : { deb: pkg, url: downloadUrl },
         homepage: a.website || '',
         license: '—',
-        icon: a.icon ? `appdock-icon://icon/${a.pkg}.png` : null,
-        source: 'spark',
+        icon: a.icon ? `appdock-icon://icon/${pkg}.png` : null,
+        source: a.source || 'spark',
         developer: a.author || '',
-        size: a.size || 0,
+        size: (deb && deb.size) || a.size || 0,
         version: a.version || ''
       });
     }
@@ -134,6 +154,10 @@ class IndexStore {
   iconUrl(pkg) {
     for (const a of this.data.apps || []) {
       if (a.pkg === pkg) return a.icon || null;
+      if (Array.isArray(a.offers)) {
+        const o = a.offers.find((x) => x && x.pkg === pkg);
+        if (o) return a.icon || null;
+      }
     }
     return null;
   }
