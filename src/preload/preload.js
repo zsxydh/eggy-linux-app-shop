@@ -2,7 +2,42 @@
 
 const { contextBridge, ipcRenderer } = require('electron');
 
+// ---- 界面侧的日志转发 ----
+// 主进程带 --debug-dl 启动时才会打开，平时一问一答，不额外占东西。
+let logOn = false;
+try {
+  logOn = ipcRenderer.sendSync('log:enabled') === true;
+} catch (_) {
+  logOn = false;
+}
+if (logOn) {
+  const flat = (v) => {
+    if (typeof v === 'string') return v;
+    if (v instanceof Error) return v.stack || v.message;
+    try {
+      return JSON.stringify(v);
+    } catch (_) {
+      return String(v);
+    }
+  };
+  const send = (level, args) => {
+    try {
+      ipcRenderer.send('log:renderer', level, Array.prototype.map.call(args, flat).join(' '));
+    } catch (_) {}
+  };
+  // 注意：console 在两个 world 里是各自的对象，preload 改不动页面的 console，
+  // 页面的 console 由主进程监听 webContents 的 console-message 收；
+  // 这里只管页面冒上来的未捕获异常/未处理的 Promise。
+  window.addEventListener('error', (ev) => {
+    send('ERROR', [`未捕获错误：${ev.message || ''} @${ev.filename || ''}:${ev.lineno || 0}`]);
+  });
+  window.addEventListener('unhandledrejection', (ev) => {
+    send('ERROR', [`未处理的 Promise 拒绝：${flat(ev.reason)}`]);
+  });
+}
+
 contextBridge.exposeInMainWorld('api', {
+  debugLog: logOn,
   loadData: () => ipcRenderer.invoke('data:load'),
   envInfo: () => ipcRenderer.invoke('env:info'),
 

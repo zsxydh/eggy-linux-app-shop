@@ -1054,6 +1054,9 @@ async function boot() {
   const env = await window.api.envInfo();
   state.platform = env.platform;
   $('#ver').textContent = `v${env.appVersion}`;
+  if (window.api.debugLog) {
+    console.log(`[renderer] 界面就绪 · v${env.appVersion} · ${env.platform}`);
+  }
 
   const data = await window.api.loadData();
   state.apps = (data.apps || []).filter((a) => a && a.install);

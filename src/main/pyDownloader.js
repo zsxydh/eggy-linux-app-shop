@@ -13,6 +13,7 @@ const os = require('node:os');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const { spawn, execFileSync } = require('node:child_process');
+const logger = require('./logger');
 
 const MODULE_DIR_NAME = 'downloader';
 const BIN_NAME = 'eggy-dl';
@@ -315,12 +316,17 @@ function download(url, dest, opts = {}) {
     const initialRawDebug = rawDebug();
     const dbg = (s) => {
       if (!initialRawDebug) return;
-      try {
-        process.stdout.write(s);
-      } catch (_) {}
+      const text = String(s);
+      if (logger.enabled) {
+        for (const line of text.split('\n')) if (line.trim()) logger.write('engine', 'RAW', [line]);
+      } else {
+        try {
+          process.stdout.write(text);
+        } catch (_) {}
+      }
       if (dbgLog) {
         try {
-          fs.appendFileSync(dbgLog, s);
+          fs.appendFileSync(dbgLog, text);
         } catch (_) {}
       }
     };

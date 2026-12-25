@@ -10,6 +10,7 @@ const { IndexStore } = require('./indexStore');
 const translate = require('./translate');
 const components = require('./components');
 const background = require('./background');
+const logger = require('./logger');
 
 const DATA_FILE = path.join(__dirname, '..', 'data', 'apps.json');
 
@@ -27,7 +28,10 @@ if (isDebugDl) {
   const lv = (rawLv || process.env.APPDOCK_DL_LOG_LEVEL || 'info').toLowerCase();
   process.env.APPDOCK_DL_DEBUG = '1';
   process.env.APPDOCK_DL_LOG_LEVEL = lv;
-  console.log(`[debug] 下载原始事件已开启 · 引擎日志级别 ${lv}`);
+  // 开一整套应用日志：主进程、渲染进程、子进程、各模块的 console 全收
+  const appLogFile = logger.start(path.join(app.getPath('appData'), 'AppDock'));
+  console.log(`[debug] 全量日志已开启 · 引擎级别 ${lv}`);
+  console.log(`[debug] 日志文件 ${appLogFile}`);
 }
 
 // 安装/更新流程的每一步既进界面控制台，调试时也原样打到终端，
@@ -39,6 +43,14 @@ function pushInstallLog(event, text) {
   }
   if (event && event.sender && !event.sender.isDestroyed()) event.sender.send('install:log', s);
 }
+
+// 界面那边要不要转发日志：preload 通过同步消息问一次
+ipcMain.on('log:enabled', (e) => {
+  e.returnValue = logger.enabled;
+});
+ipcMain.on('log:renderer', (_e, level, text) => {
+  logger.write('renderer', String(level || 'INFO'), [String(text)]);
+});
 
 let win = null;
 let catalog = null;
@@ -107,6 +119,26 @@ function createWindow() {
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   if (!shotMode) win.once('ready-to-show', () => win.show());
   if (isDev) win.webContents.openDevTools({ mode: 'detach' });
+
+  // 界面侧的 console、未捕获异常、渲染进程崩溃都收进同一份日志，
+  // 排查时前后台是同一条时间线（异常转发在 preload 里做）
+  if (logger.enabled) {
+    win.webContents.on('console-message', (...args) => {
+      // Electron 33 是 (event, level, message, line, sourceId)，新版把内容塞进对象
+      const a = args[1];
+      if (a && typeof a === 'object' && 'message' in a) {
+        logger.write('renderer', String(a.level || 'info').toUpperCase(), [String(a.message)]);
+        return;
+      }
+      const level = a === 3 ? 'ERROR' : a === 2 ? 'WARN' : 'INFO';
+      const msg = String(args[2] || '');
+      const src = args[4] ? ` (${path.basename(String(args[4]))}:${args[3]})` : '';
+      logger.write('renderer', level, [msg + src]);
+    });
+  }
+  win.webContents.on('render-process-gone', (_e, d) => {
+    logger.write('renderer', 'FATAL', [`渲染进程退出：${(d && d.reason) || '未知'} (exitCode=${(d && d.exitCode) ?? '-'})`]);
+  });
 
   // 鐢熸垚鐣岄潰棰勮鎴浘锛歟lectron . --shot preview.png [--shot-detail]
   const shotIndex = process.argv.indexOf('--shot');

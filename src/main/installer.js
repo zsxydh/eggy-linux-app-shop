@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const downloader = require('./downloader');
+const logger = require('./logger');
 
 const isLinux = process.platform === 'linux';
 let activeChild = null;
@@ -13,13 +14,16 @@ let activeChild = null;
 
 function sh(cmd, args, onLog, timeoutMs = 0) {
   return new Promise((resolve) => {
-    if (onLog) onLog(`$ ${cmd} ${args.join(' ')}\n`);
+    const cmdline = `$ ${cmd} ${args.join(' ')}`;
+    logger.write('sys', 'CMD', [cmdline]);
+    if (onLog) onLog(cmdline + '\n');
     let child;
     try {
       child = spawn(cmd, args, {
         env: { ...process.env, DEBIAN_FRONTEND: 'noninteractive', LC_ALL: 'C.UTF-8' }
       });
     } catch (err) {
+      logger.write('sys', 'ERROR', [`起不来：${cmdline} · ${err.message}`]);
       resolve({ code: -1, out: '', err: String(err.message) });
       return;
     }
@@ -31,6 +35,7 @@ function sh(cmd, args, onLog, timeoutMs = 0) {
       settled = true;
       if (timer) clearTimeout(timer);
       activeChild = null;
+      logger.write('sys', r.code === 0 ? 'DONE' : 'FAIL', [`退出码 ${r.code} · ${cmdline}`]);
       resolve(r);
     };
     // 提权类命令会一直等授权窗口：没人点就永远不返回，界面看着就是"卡在 99%"
@@ -38,6 +43,7 @@ function sh(cmd, args, onLog, timeoutMs = 0) {
       timeoutMs > 0
         ? setTimeout(() => {
             const msg = `\n[超时] ${Math.round(timeoutMs / 1000)} 秒没有返回，已中止\n`;
+            logger.write('sys', 'FAIL', [`超时 ${Math.round(timeoutMs / 1000)}s · ${cmdline}`]);
             if (onLog) onLog(msg);
             try {
               child.kill('SIGTERM');
@@ -48,6 +54,7 @@ function sh(cmd, args, onLog, timeoutMs = 0) {
     const push = (buf) => {
       const s = buf.toString();
       out += s;
+      logger.write('sys', 'OUT', [s.replace(/\n+$/, '')]);
       if (onLog) onLog(s);
     };
     child.stdout.on('data', push);
@@ -254,13 +261,15 @@ async function installAppImage(item, log, connections = 0, signal, splitKb = 64)
       splitKb,
       signal,
       onProgress: (p) => {
-        if (p.done) return;
+        if (!p || p.done) return;
         const now = Date.now();
-        if (now - lastLog < 2000 && !p.total) return;
+        const total = Number(p.total) || 0;
+        const got = Number(p.got) || 0;
+        if (now - lastLog < 2000 && !total) return;
         lastLog = now;
-        const pct = p.total ? `${Math.floor((p.got / p.total) * 100)}%` : '';
-        const mb = `${(p.got / 1048576).toFixed(1)}${p.total ? `/${(p.total / 1048576).toFixed(1)}` : ''} MB`;
-        log(`   [py] ${pct} ${mb}  ${p.speed.toFixed(2)} MB/s  ${p.parts} 连接\n`);
+        const pct = total ? `${Math.floor((got / total) * 100)}%` : '';
+        const mb = `${(got / 1048576).toFixed(1)}${total ? `/${(total / 1048576).toFixed(1)}` : ''} MB`;
+        log(`   [py] ${pct} ${mb}  ${(Number(p.speed) || 0).toFixed(2)} MB/s  ${Number(p.parts) || 0} 连接\n`);
       }
     });
   } catch (e) {
@@ -320,6 +329,7 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64) {
   let lastPct = 0;
 
   let lastLog = 0;
+  let declaredTotal = 0;
   const attempt = (conns, sig) =>
     downloader.download(url, dest, {
       connections: conns,
@@ -327,28 +337,32 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64) {
       signal: sig,
       onLog: log,
       onProgress: (p) => {
-        if (p.done) return;
+        if (!p || p.done) return;
         if (p.resume && !resumeNoted) {
           resumeNoted = true;
           log('   ↻ 发现上次没下完的分片记录，这次是续传\n');
         }
-        if (!sizeChecked && p.total) {
+        const total = Number(p.total) || 0;
+        const got = Number(p.got) || 0;
+        if (total) declaredTotal = total;
+        if (!sizeChecked && total) {
           sizeChecked = true;
           const f = freeBytes(tmpDir);
-          if (f >= 0 && p.total > f) {
-            shortSpace = `磁盘空间不够：这个包 ${mbText(p.total)}，${tmpDir} 只剩 ${mbText(f)}`;
+          if (f >= 0 && total > f) {
+            shortSpace = `磁盘空间不够：这个包 ${mbText(total)}，${tmpDir} 只剩 ${mbText(f)}`;
             log('✗ ' + shortSpace + '\n');
             ctrl.abort();
             return;
           }
         }
-        if (p.total) lastPct = Math.floor((p.got / p.total) * 100);
+        if (total) lastPct = Math.floor((got / total) * 100);
         const now = Date.now();
-        if (now - lastLog < 1500 && !p.total) return;
+        if (now - lastLog < 1500 && !total) return;
         lastLog = now;
-        const pct = p.total ? `${Math.floor((p.got / p.total) * 100)}%` : '';
-        const mb = `${(p.got / 1048576).toFixed(1)}${p.total ? `/${(p.total / 1048576).toFixed(1)}` : ''} MB`;
-        log(`   [py] ${pct} ${mb}  ${p.speed.toFixed(2)} MB/s  ${p.parts} 连接\n`);
+        const pct = total ? `${Math.floor((got / total) * 100)}%` : '';
+        const mb = `${(got / 1048576).toFixed(1)}${total ? `/${(total / 1048576).toFixed(1)}` : ''} MB`;
+        const speed = Number(p.speed) || 0;
+        log(`   [py] ${pct} ${mb}  ${speed.toFixed(2)} MB/s  ${Number(p.parts) || 0} 连接\n`);
       }
     });
 
@@ -377,10 +391,49 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64) {
   const secs = Math.max(0.1, Number(seconds) || 0);
   const mbSize = (Number(bytes) || 0) / 1048576;
   log(`✓ 下载完成 ${mbSize.toFixed(1)} MB，${Number(parts) || 0} 连接，${secs.toFixed(1)} 秒，均速 ${(mbSize / secs).toFixed(2)} MB/s${engine === 'native' ? '（原生引擎）' : '（Python 引擎）'}\n`);
+
+  // 引擎说自己下完了，就以磁盘上的实际大小为准对一次账：
+  // 尾部丢片时引擎照样 exit 0，但文件是残的，直接交给 apt 只会白装一轮
+  let onDisk = -1;
+  try {
+    onDisk = fs.statSync(dest).size;
+  } catch (_) {}
+  logger.write('deb', 'INFO', [`落盘 ${onDisk} 字节，引擎报 ${Number(bytes) || 0}，目标 ${declaredTotal || '未知'}`]);
+  if (onDisk <= 0) {
+    cleanPartial(dest);
+    return { ok: false, method: 'deb', error: '下载结束但文件不在磁盘上（可能是权限或路径问题）' };
+  }
+  const expect = Number(bytes) || declaredTotal || 0;
+  if (expect && onDisk < expect) {
+    const lost = `拿到 ${mbText(onDisk)}，应该有 ${mbText(expect)}`;
+    log(`› 文件不完整（${lost}），改单连接再补一次\n`);
+    logger.write('deb', 'WARN', [lost]);
+    try {
+      dl = await attempt(1, signal || undefined);
+      onDisk = fs.statSync(dest).size;
+    } catch (e) {
+      cleanPartial(dest);
+      return { ok: false, method: 'deb', error: `安装包下载不完整（${lost}），补尾也失败了：${String((e && e.message) || e)}` };
+    }
+    if (expect && onDisk < expect) {
+      cleanPartial(dest);
+      return { ok: false, method: 'deb', error: `安装包下载不完整（${mbText(onDisk)} / ${mbText(expect)}），已清掉残包，请重试` };
+    }
+    log(`✓ 补完，实际 ${mbText(onDisk)}\n`);
+  }
+
   // 先看包里声明的依赖，能提前告诉用户这包装不装得了
   let depends = '';
   try {
     const meta = await sh('dpkg-deb', ['-I', dest], () => {});
+    if (meta.code !== 0) {
+      cleanPartial(dest);
+      return {
+        ok: false,
+        method: 'deb',
+        error: '这个 deb 打不开（dpkg-deb 读不了），包多半是坏的或者根本没下完'
+      };
+    }
     const m = String(meta.out || '').match(/Depends:\s*(.+)/i);
     if (m) depends = m[1].trim();
   } catch (_) {}
