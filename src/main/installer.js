@@ -12,9 +12,9 @@ let activeChild = null;
 
 /* ---------------- 命令执行 ---------------- */
 
-function sh(cmd, args, onLog, timeoutMs = 0) {
+function sh(cmd, args, onLog, timeoutMs = 0, label = '') {
   return new Promise((resolve) => {
-    const cmdline = `$ ${cmd} ${args.join(' ')}`;
+    const cmdline = label || `$ ${cmd} ${args.join(' ')}`;
     logger.write('sys', 'CMD', [cmdline]);
     if (onLog) onLog(cmdline + '\n');
     let child;
@@ -497,58 +497,83 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64) {
     if (m) depends = m[1].trim();
   } catch (_) {}
 
-  // 包声明了什么就先装什么，装不上的留给后面 dpkg 兜底
-  if (depends) {
-    const names = depends
-      .split(',')
-      .map((s) => s.trim().split(/\s*[|(]/)[0].trim().replace(/:any$/, ''))
-      .filter((n) => n && !n.startsWith('${'));
-    if (names.length) {
-      log('› 包声明依赖：' + names.join(' ') + '，先尝试补装\n');
-      await sh('pkexec', ['apt-get', 'install', '-y', ...names], log, 600000);
-    }
-  }
-
-  log('› 安装中，会弹出授权窗口\n');
-
   const outOf = (r) => String((r && r.out) || '');
-  // 这些字样说明缺的依赖在源里根本找不到，再往下硬装只会留下半截包
-  const depBlocked = (t) =>
-    /Unable to locate package|not installable|unmet dependenc|not going to be installed|dependency problems|依赖关系|but it is not installed/i.test(
-      t
-    );
-  const depFail = (extra) => {
+  const depFail = (extra, cleaned) => {
     cleanPartial(dest);
     return {
       ok: false,
       method: 'deb',
-      error: extra || '依赖装不上，停在这里了（没往系统里塞半成品）',
-      hint: depends
-        ? `它要的依赖是「${depends}」。星火里不少包是给 deepin / UOS 打的，Debian 上缺 deepin 专有组件（deepin-wine6-stable、spark-dwine-helper 这类），这是包本身的问题，不是下载出错。`
-        : '缺依赖，而软件源里找不到，装不了。'
+      error: extra || '依赖装不上，停在这里了',
+      hint: cleaned
+        ? '半装的内容已经清掉了，系统没有留在 broken 状态。'
+        : depends
+          ? `它要的依赖是「${depends}」。星火里不少包是给 deepin / UOS 打的，Debian 上缺 deepin 专有组件（deepin-wine6-stable、spark-dwine-helper 这类），这是包本身的问题，不是下载出错。`
+          : '缺依赖，而软件源里找不到，装不了。'
     };
   };
 
-  // apt 能顺带解决依赖，失败再退回 dpkg
-  let res = await sh('pkexec', ['apt-get', 'install', '-y', dest], log, 600000);
-  if (res.code !== 0) {
-    if (depBlocked(outOf(res))) return depFail();
-    log('› apt 未成功，改用 dpkg 直接安装\n');
-    res = await sh('pkexec', ['dpkg', '-i', dest], log, 300000);
-    if (res.code !== 0 && depBlocked(outOf(res))) {
-      // dpkg 已经把文件摊开了但配置不了，必须清掉，否则系统一直报 broken
-      log('› 依赖没满足，把这次半装的内容清掉\n');
-      if (realPkg) await sh('pkexec', ['dpkg', '--purge', realPkg], log, 120000);
-      return depFail('依赖缺失，装不上；已经把这次半装的包清掉了');
-    }
-  }
+  // 整段安装只用一次提权：干活的脚本一次性交给 root shell，
+  // 不再 apt 一次、dpkg 一次、修依赖再一次地反复弹授权。
+  const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+  const script = [
+    'export DEBIAN_FRONTEND=noninteractive',
+    // 先空跑一遍解析依赖：模拟都过不了就说明这包在这台机器上装不了，别动系统
+    `if apt-get install -s -y ${shq(dest)} >/dev/null 2>&1; then`,
+    `  apt-get install -y ${shq(dest)}`,
+    '  APPDOCK_APT=$?',
+    '  echo "APPDOCK_RC apt=$APPDOCK_APT"',
+    '  if [ "$APPDOCK_APT" -ne 0 ]; then',
+    '    echo "APPDOCK_FALLBACK=dpkg"',
+    `    dpkg -i ${shq(dest)}`,
+    '    APPDOCK_DPKG=$?',
+    '    echo "APPDOCK_RC dpkg=$APPDOCK_DPKG"',
+    ...(realPkg
+      ? [
+          '    if [ "$APPDOCK_DPKG" -ne 0 ]; then',
+          `      st=$(dpkg-query -W -f='\${Status}' ${shq(realPkg)} 2>/dev/null || true)`,
+          '      case "$st" in',
+          '        *installed*) ;;',
+          `        *) dpkg --purge ${shq(realPkg)} >/dev/null 2>&1 && echo "APPDOCK_RC purged=1" ;;`,
+          '      esac',
+          '    fi'
+        ]
+      : []),
+    '  fi',
+    'else',
+    '  echo "APPDOCK_SIM=fail"',
+    `  apt-get install -s -y ${shq(dest)} 2>&1 | tail -n 12`,
+    'fi'
+  ].join('\n');
 
+  log('› 安装中，只弹一次授权窗口\n');
+  const res = await sh('pkexec', ['/bin/sh', '-c', script], log, 900000, '$ pkexec sh（安装包 + 依赖，一步到位）');
   cleanPartial(dest);
 
-  if (res.code === 0) return { ok: true, method: 'deb', target: realPkg || pkg, bytes };
+  const out = outOf(res);
+  const rcApt = (out.match(/APPDOCK_RC apt=(\d+)/) || [])[1];
+  const rcDpkg = (out.match(/APPDOCK_RC dpkg=(\d+)/) || [])[1];
+  const simFail = /APPDOCK_SIM=fail/.test(out);
+  const purged = /APPDOCK_RC purged=1/.test(out);
+
+  if (rcApt === '0' || rcDpkg === '0') {
+    return { ok: true, method: 'deb', target: realPkg || pkg, bytes };
+  }
+
+  if (res.code === -2) {
+    return { ok: false, method: 'deb', error: '安装超时，授权窗口没有响应' };
+  }
+  if (simFail) {
+    return depFail('这个包在这台机器上装不了：它要的依赖在软件源里配不齐（系统没被动过）');
+  }
+  if (rcDpkg && rcDpkg !== '0') {
+    return depFail(
+      purged ? '依赖缺失，装不上；已经把这次半装的包清掉了' : '依赖缺失，装不上',
+      purged
+    );
+  }
 
   // 从输出里挑出真正的错误行，别让用户对着一屏乱码猜
-  const tail = String(res.out || '')
+  const tail = out
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter((l) => /依赖|dependency|Depends|错误|error|E:|无法|冲突|conflict|not going to be installed|held/i.test(l))
