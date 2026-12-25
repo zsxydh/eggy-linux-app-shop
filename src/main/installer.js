@@ -515,9 +515,25 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64) {
   // 整段安装只用一次提权：干活的脚本一次性交给 root shell，
   // 不再 apt 一次、dpkg 一次、修依赖再一次地反复弹授权。
   const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+  const depNames = depends
+    ? depends
+        .split(',')
+        .map((s) => s.trim().split(/\s*[|(]/)[0].trim().replace(/:any$/, ''))
+        .filter((n) => n && !n.startsWith('${'))
+    : [];
+  const depList = depNames.map(shq).join(' ');
+
   const script = [
     'export DEBIAN_FRONTEND=noninteractive',
-    // 先空跑一遍解析依赖：模拟都过不了就说明这包在这台机器上装不了，别动系统
+    // 先把卡在中间状态（iF/iU/iH）的包清掉：上一次装失败留下的半截包会把
+    // 整个 dpkg 数据库拖成 broken，之后连装这么普通的包都会被它连坐。
+    `BAD=$(dpkg-query -W -f='\${db:Status-Abbrev} \${Package}\\n' 2>/dev/null | awk '$1 ~ /^.F|^.U|^.H/ {print $2}' | grep -vxE 'dpkg|apt|apt-get|libc6|base-files|libc-bin|init|systemd|linux-image.*|linux-headers.*' | grep -vx ${shq(realPkg || '__none__')} | tr '\\n' ' ')`,
+    'if [ -n "$BAD" ]; then',
+    '  echo "APPDOCK_BAD=$BAD"',
+    '  dpkg --purge $BAD >/dev/null 2>&1',
+    '  echo "APPDOCK_RC purgebad=$?"',
+    'fi',
+    // 再空跑一遍解析依赖
     `if apt-get install -s -y ${shq(dest)} >/dev/null 2>&1; then`,
     `  apt-get install -y ${shq(dest)}`,
     '  APPDOCK_APT=$?',
@@ -530,7 +546,7 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64) {
     ...(realPkg
       ? [
           '    if [ "$APPDOCK_DPKG" -ne 0 ]; then',
-          `      st=$(dpkg-query -W -f='\${Status}' ${shq(realPkg)} 2>/dev/null || true)`,
+          `      st=$(dpkg-query -W -f='\\${Status}' ${shq(realPkg)} 2>/dev/null || true)`,
           '      case "$st" in',
           '        *installed*) ;;',
           `        *) dpkg --purge ${shq(realPkg)} >/dev/null 2>&1 && echo "APPDOCK_RC purged=1" ;;`,
@@ -541,7 +557,27 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64) {
     '  fi',
     'else',
     '  echo "APPDOCK_SIM=fail"',
-    `  apt-get install -s -y ${shq(dest)} 2>&1 | tail -n 12`,
+    // 模拟不过也可能只是系统里别的包在闹（比如装不上的星火包拖着 dpkg），
+    // 只要这个包自己的依赖全都在，就直接 dpkg 装，不再被别人的破包连坐。
+    ...(depList
+      ? [
+          '  MISSING=""',
+          `  for d in ${depList}; do dpkg -s "$d" >/dev/null 2>&1 || MISSING="$MISSING $d"; done`,
+          '  if [ -z "$MISSING" ]; then',
+          '    echo "APPDOCK_SELFOK=1"',
+          `    dpkg -i ${shq(dest)}`,
+          '    APPDOCK_DPKG=$?',
+          '    echo "APPDOCK_RC dpkg=$APPDOCK_DPKG"',
+          '  else',
+          '    echo "APPDOCK_MISSING=$MISSING"',
+          `    apt-get install -s -y ${shq(dest)} 2>&1 | tail -n 12`,
+          '  fi'
+        ]
+      : [
+          '  MISSING=1',
+          '  echo "APPDOCK_MISSING=(包没写依赖)"',
+          `  apt-get install -s -y ${shq(dest)} 2>&1 | tail -n 12`
+        ]),
     'fi'
   ].join('\n');
 
@@ -554,13 +590,25 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64) {
   const rcDpkg = (out.match(/APPDOCK_RC dpkg=(\d+)/) || [])[1];
   const simFail = /APPDOCK_SIM=fail/.test(out);
   const purged = /APPDOCK_RC purged=1/.test(out);
+  const missing = ((out.match(/APPDOCK_MISSING=([^\n]*)/) || [])[1] || '').trim();
+  const badCleaned = ((out.match(/APPDOCK_BAD=([^\n]*)/) || [])[1] || '').trim();
 
   if (rcApt === '0' || rcDpkg === '0') {
+    if (badCleaned) log(`› 顺手清掉了系统里装坏的包：${badCleaned}\n`);
     return { ok: true, method: 'deb', target: realPkg || pkg, bytes };
   }
 
   if (res.code === -2) {
     return { ok: false, method: 'deb', error: '安装超时，授权窗口没有响应' };
+  }
+  if (missing && !/^\(/.test(missing)) {
+    cleanPartial(dest);
+    return {
+      ok: false,
+      method: 'deb',
+      error: `缺这几个依赖，装不了：${missing.trim()}`,
+      hint: `软件源里装不上「${missing.trim()}」。星火里不少包是给 deepin / UOS 打的，Debian 上缺 deepin 专有组件（deepin-wine6-stable、spark-dwine-helper 这类），是包本身的问题。`
+    };
   }
   if (simFail) {
     return depFail('这个包在这台机器上装不了：它要的依赖在软件源里配不齐（系统没被动过）');

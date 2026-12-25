@@ -171,7 +171,7 @@ class HttpTaskStep(TaskStep):
                     index += 1
             # 记录里的分片数远多于当前连接数，说明是上一版多线程崩掉时切碎的残留，
             # 照它恢复会一次拉起几百个连接，把服务端排到全都 0 速度。当垃圾丢掉重下。
-            limit = max(int(self.subworkerCount) * 2, 16)
+            limit = max(int(self.subworkerCount), 1)
             if len(subworkers) > limit:
                 logger.warning(
                     "进度文件里有 {} 个分片，超过上限 {}，丢弃重下 {}",
@@ -204,7 +204,7 @@ class HttpTaskStep(TaskStep):
     def _splitSlowest(self, count: int = 2) -> list[HttpSubworker]:
         # 所有分裂路径都必须过这道闸：只剩一个分片时会按连接数重新铺开，
         # 而分片被异常移除又会把数量打回 1，于是反复重铺，几百个连接就这么滚出来。
-        limit = max(int(self.subworkerCount) * 2, 16)
+        limit = max(int(self.subworkerCount), 1)
         room = limit - len(self.subworkers) + 1
         if room < 2:
             return []
@@ -241,7 +241,7 @@ class HttpTaskStep(TaskStep):
             return
         # 分片总数封顶在初始连接数的 2 倍：慢分片被反复再切会让连接数滚雪球，
         # 在按 IP 限并发的源上越切越堵，最后某个小区间彻底失败、整单中止。
-        if len(self.subworkers) >= max(16, self.subworkerCount * 2):
+        if len(self.subworkers) >= max(1, self.subworkerCount):
             return
         slowest = max(self.subworkers, key=lambda sw: sw.end - sw.position + 1)
         if slowest.end - slowest.position + 1 < cfg.maxReassignSize.value * 1024:

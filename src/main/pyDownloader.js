@@ -43,7 +43,7 @@ function installedBinary(userDataDir) {
 }
 
 /** 引擎版本戳：run.py 的命令行协议一变就要往上加，老目录会被判成需要重装 */
-const ENGINE_VERSION = '7';
+const ENGINE_VERSION = '8';
 const STAMP_NAME = '.engine-version';
 
 function readStamp(userDataDir) {
