@@ -223,6 +223,34 @@ function createWindow() {
             })()`);
             await sleep(500);
           }
+          if (process.argv.includes('--shot-myapps')) {
+            // 借用索引里真实存在的包名，冒充「已安装」，只在截图里用，不碰系统
+            await win.webContents.executeJavaScript(`(() => {
+              const want = ['vlc', 'firefox-esr', 'gimp', 'thunderbird', 'qbittorrent', 'krita', 'obs-studio', 'htop'];
+              const hit = [];
+              let seed = [];
+              for (const a of state.apps) {
+                const i = a.install || {};
+                const pkg = i.deb || i.apt;
+                if (!pkg) continue;
+                if (!seed.includes(pkg) && seed.length < 6) seed.push(pkg);
+                if (want.includes(pkg) && !hit.includes(pkg)) hit.push(pkg);
+              }
+              state.installed = { deb: hit.length >= 3 ? hit : seed, appimage: [] };
+              state.cat = 'myapps';
+              renderCats();
+              renderGrid();
+              return state.installed.deb.join(',');
+            })()`).then((s) => console.log('myapps fake installed:', s));
+            await sleep(600);
+          }
+          if (process.argv.includes('--shot-submit')) {
+            await win.webContents.executeJavaScript(`(() => {
+              const el = document.querySelector('.submit-card');
+              if (el) el.scrollIntoView({ block: 'center' });
+            })()`);
+            await sleep(400);
+          }
           if (withCtx) {            await win.webContents.executeJavaScript(`(() => {
               const card = document.querySelector('.card');
               if (!card) return;
@@ -624,6 +652,17 @@ ipcMain.handle('apps:update', async (event, ids) => {
         splitKb: downloadSplitKb(),
       sparkThreads: downloadSparkThreads()
       });
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err) };
+  }
+});
+
+ipcMain.handle('app:launch', async (event, item) => {
+  const log = (text) => {
+    pushInstallLog(event, text);
+  };
+  try {
+    return await installer.launch(item, { log });
   } catch (err) {
     return { ok: false, error: String((err && err.message) || err) };
   }

@@ -1824,3 +1824,37 @@ body.maximized .layout {
   height: 0 !important;
   display: none;
 }
+
+/* 提交应用入口：虚线卡片，占一格 */
+.card.submit-card {
+  border-style: dashed;
+  background: transparent;
+  gap: 6px;
+  min-height: 132px;
+  justify-content: center;
+  align-items: flex-start;
+  cursor: default;
+}
+
+.card.submit-card:hover {
+  transform: none;
+  background: transparent;
+  box-shadow: none;
+}
+
+.submit-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--fg);
+  line-height: 1.4;
+}
+
+.submit-desc {
+  font-size: 12px;
+  color: var(--text-dim);
+  line-height: 1.5;
+}
+
+.submit-btn {
+  margin-top: 6px;
+}

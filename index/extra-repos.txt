@@ -1,0 +1,2 @@
+# 人工提交的仓库，每行一个 owner/repo
+# Issue 打上 app-submission 标签并通过校验后，workflow 会自动往这里追加

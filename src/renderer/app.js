@@ -138,6 +138,7 @@ function commandOf(app) {
 function countByCat(catId) {
   if (catId === 'all') return allApps().length;
   if (catId === 'fav') return state.favs.size;
+  if (catId === 'myapps') return allApps().filter((a) => isInstalled(a)).length;
   return allApps().filter((a) => (a.cats || []).includes(catId)).length;
 }
 
@@ -341,6 +342,40 @@ function renderGrid() {
   if (list.length > MAX) {
     grid.append(el('div', 'more-hint', `只显示前 ${MAX} 个，共 ${list.length} 个 · 用搜索或分类缩小范围`));
   }
+
+  if (!state.q.trim() && state.cat === 'all') {
+    const sub = el('div', 'card submit-card');
+    sub.append(el('div', 'submit-title', '没找到你心爱的应用吗？'));
+    sub.append(el('div', 'submit-desc', '给我一个仓库地址或包名，我把它加进索引'));
+    const btn = el('button', 'btn primary sm submit-btn', '提交你的应用');
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openSubmit();
+    });
+    sub.append(btn);
+    grid.append(sub);
+  }
+}
+
+const REPO = 'zsxydh/eggy-linux-app-shop';
+
+function openSubmit() {
+  const title = '[提交] 应用名 / 仓库地址';
+  const body = [
+    '**应用名称**：',
+    '',
+    '**仓库地址或官网**：',
+    '',
+    '**包名（可选，deb 包名）**：',
+    '',
+    '**补充说明**：',
+    '',
+    '> 仓库的 Release 里需要有 `.deb` 安装包才能被自动收录。'
+  ].join('\n');
+  const url =
+    `https://github.com/${REPO}/issues/new` +
+    `?labels=app-submission&title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;
+  window.api.openExternal(url);
 }
 
 const trCache = new Map();
@@ -404,7 +439,20 @@ function cardOf(app) {
 
   const foot = el('div', 'card-foot');
   const methods = methodsOf(app);
-  if (isInstalled(app)) foot.append(el('span', 'chip installed', '已安装'));
+  if (isInstalled(app) && state.cat === 'myapps') {
+    foot.append(el('span', 'chip installed', '已安装'));
+    const ob = el('button', 'btn sm open-btn', '打开');
+    ob.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      ob.disabled = true;
+      const r = await window.api.launch(app);
+      ob.disabled = false;
+      if (!r || !r.ok) toast((r && (r.error || r.hint)) || '打不开');
+    });
+    foot.append(ob);
+  } else if (isInstalled(app)) {
+    foot.append(el('span', 'chip installed', '已安装'));
+  }
   if (methods.length) foot.append(el('span', 'chip method', methods[0]));
   else foot.append(el('span', 'chip', '官网下载'));
   if ((app.tags || []).length) foot.append(el('span', 'chip', app.tags[0]));
@@ -641,18 +689,27 @@ function openDrawer(app) {
   }
 
   const actions = el('div', 'd-actions');
-  const btnInstall = el('button', 'btn primary', '安装');
+  const already = isInstalled(app);
+  const btnInstall = el('button', 'btn primary', already ? '打开' : '安装');
   const btnCopy = el('button', 'btn', '复制命令');
   const btnSite = el('button', 'btn', '官网');
 
   btnInstall.addEventListener('click', () => {
+    if (already) {
+      btnInstall.disabled = true;
+      window.api.launch(app).then((r) => {
+        btnInstall.disabled = false;
+        if (!r || !r.ok) toast((r && (r.error || r.hint)) || '打不开');
+      });
+      return;
+    }
     if (methodsOf(app).length === 0) {
       if (app.homepage) window.api.openExternal(app.homepage);
       return;
     }
     startInstall(app, btnInstall);
   });
-  if (methodsOf(app).length === 0) btnInstall.textContent = '前往官网';
+  if (!already && methodsOf(app).length === 0) btnInstall.textContent = '前往官网';
   btnCopy.addEventListener('click', () => {
     window.api.copy(commandOf(app));
     toast('命令已复制');
@@ -662,6 +719,29 @@ function openDrawer(app) {
   });
 
   actions.append(btnInstall, btnCopy, btnSite);
+
+  if (already) {
+    const btnUn = el('button', 'btn', '卸载');
+    btnUn.addEventListener('click', async () => {
+      const ok = await confirmUninstall(app.cn || app.name || app.id);
+      if (!ok) return;
+      btnUn.disabled = true;
+      btnUn.textContent = '卸载中…';
+      const res = await window.api.uninstall(app);
+      btnUn.disabled = false;
+      btnUn.textContent = '卸载';
+      if (res && res.ok) {
+        toast('已卸载');
+        await refreshProbe();
+        renderCats();
+        renderGrid();
+        closeDrawer();
+      } else {
+        toast((res && (res.error || res.hint)) || '卸载失败');
+      }
+    });
+    actions.append(btnUn);
+  }
 
   body.append(dh, longWrap);
   if (tags.childElementCount) body.append(tags);
@@ -734,7 +814,10 @@ async function afterInstall(result) {
     pushLog(`\n✓ 安装完成（${result.method}）`);
     toast('安装完成');
     await refreshProbe();
+    renderCats();
     renderGrid();
+    // 装完就地重画详情，按钮从「安装」变成「打开」并带出卸载
+    if (state.current && $('#drawer').classList.contains('show')) openDrawer(state.current);
   } else {
     const msg = (result && (result.error || result.hint)) || '安装失败';
     pushLog(`\n✗ ${msg}`);

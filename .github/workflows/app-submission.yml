@@ -1,0 +1,114 @@
+name: 处理应用提交
+
+# 客户端「提交你的应用」会开一个带 app-submission 标签的 Issue。
+# 这里校验仓库 Release 里有没有 .deb，有就写进 index/extra-repos.txt，再触发索引刷新。
+
+on:
+  issues:
+    types: [opened, edited, labeled]
+
+permissions:
+  contents: write
+  issues: write
+  actions: write
+
+concurrency:
+  group: app-submission
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: contains(github.event.issue.labels.*.name, 'app-submission')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 校验 Release 里的 deb
+        id: check
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const issue = context.payload.issue || {};
+            const body = issue.body || '';
+            const say = (text) => github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: issue.number,
+              body: text
+            });
+
+            const m =
+              body.match(/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/) ||
+              body.match(/\b([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\b/);
+            if (!m) {
+              await say('没找到 GitHub 仓库地址，请把形如 `owner/repo` 的仓库链接补进 Issue 正文，然后重新打一次 `app-submission` 标签。');
+              return;
+            }
+
+            const owner = m[1];
+            const repo = m[2].replace(/\.git$/i, '');
+            if (owner.toLowerCase() === context.repo.owner.toLowerCase() && repo.toLowerCase() === context.repo.repo.toLowerCase()) return;
+
+            let rel = null;
+            try {
+              rel = await github.rest.repos.getLatestRelease({ owner, repo });
+            } catch (e) {
+              await say(`拿不到 \`${owner}/${repo}\` 的 Release（HTTP ${e.status}），可能这个仓库没发过版本。先跳过。`);
+              return;
+            }
+
+            const debs = (rel.data.assets || []).filter(
+              (a) => /\.deb$/i.test(a.name || '') && !/(dbg|dbgsym|-dev|symbols|\.ddeb$)/i.test(a.name || '')
+            );
+            if (!debs.length) {
+              await say(`\`${owner}/${repo}\` 的最新 Release（\`${rel.data.tag_name}\`）里没有 \`.deb\`，商店只收带 deb 安装包的仓库，这个暂时收不了。`);
+              return;
+            }
+
+            core.setOutput('full', `${owner}/${repo}`);
+            await say(
+              `✅ 已登记 \`${owner}/${repo}\`\n\n` +
+                `Release \`${rel.data.tag_name}\` 里有 ${debs.length} 个 deb：\n` +
+                debs.slice(0, 5).map((a) => `- \`${a.name}\``).join('\n') +
+                `\n\n索引流水线跑完后，它会出现在「GitHub 开源」板块。`
+            );
+
+      - name: 写入提交清单
+        if: steps.check.outputs.full != ''
+        env:
+          SUB_FULL: ${{ steps.check.outputs.full }}
+        run: |
+          mkdir -p index
+          touch index/extra-repos.txt
+          grep -qxF "$SUB_FULL" index/extra-repos.txt || echo "$SUB_FULL" >> index/extra-repos.txt
+          git config user.name "eggy-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add index/extra-repos.txt
+          git diff --cached --quiet || git commit -m "feat(index): 收录提交的仓库 $SUB_FULL"
+          git push
+
+      - name: 触发索引刷新
+        if: steps.check.outputs.full != ''
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await github.rest.actions.createWorkflowDispatch({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: 'refresh-index.yml',
+              ref: 'main'
+            });
+
+      - name: 关闭 Issue
+        if: steps.check.outputs.full != ''
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const labels = [...new Set([...(context.payload.issue.labels || []).map((l) => l.name), 'app-submission'])];
+            await github.rest.issues.update({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.payload.issue.number,
+              state: 'closed',
+              labels
+            });

@@ -103,8 +103,30 @@ function normArch(name) {
 (async () => {
   if (!TOKEN) console.warn('没给 GITHUB_TOKEN，配额只有 60 次/小时，抓不了几个');
 
+  // 0. 人工提交的仓库（Issue app-submission 流程写进 extra-repos.txt），优先抓，不受撒网限额约束
+  const extras = [];
+  try {
+    const f = path.resolve('index/extra-repos.txt');
+    for (const line of fs.readFileSync(f, 'utf8').split(/\r?\n/)) {
+      const m = line.trim().match(/^(?:https?:\/\/github\.com\/)?([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i);
+      if (m) extras.push({ full: `${m[1]}/${m[2]}`, owner: m[1], name: m[2] });
+    }
+  } catch (_) {
+    /* 没有这个文件就是没提交过 */
+  }
+
   // 1. 多路搜索，按仓库去重
   const repos = new Map();
+  for (const e of extras) {
+    repos.set(e.full, {
+      full_name: e.full,
+      name: e.name,
+      owner: { login: e.owner, avatar_url: `https://github.com/${e.owner}.png?size=96` },
+      html_url: `https://github.com/${e.full}`,
+      stargazers_count: 0
+    });
+  }
+  if (extras.length) console.log(`人工提交仓库 ${extras.length} 个，优先抓取`);
   for (const q of QUERIES) {
     if (repos.size >= MAX_REPOS) break;
     const url = `https://api.github.com/search/repositories?q=${encodeURIComponent(q)}&sort=stars&order=desc&per_page=${PER_QUERY}`;
@@ -122,8 +144,9 @@ function normArch(name) {
   // 2. 逐个看最新 release 里有没有 deb
   const apps = [];
   let checked = 0;
+  const budget = MAX_REPOS + extras.length;
   for (const [full, r] of repos) {
-    if (checked >= MAX_REPOS) break;
+    if (checked >= budget) break;
     checked += 1;
     const rel = await api(`https://api.github.com/repos/${full}/releases/latest`, 2);
     if (!rel || rel.draft) continue;

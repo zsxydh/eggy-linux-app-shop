@@ -50,6 +50,7 @@ contextBridge.exposeInMainWorld('api', {
   modulePickZip: () => ipcRenderer.invoke('module:pickZip'),
   moduleUninstall: () => ipcRenderer.invoke('module:uninstall'),
   install: (item) => ipcRenderer.invoke('sys:install', item),
+  launch: (item) => ipcRenderer.invoke('app:launch', item),
   uninstall: (item) => ipcRenderer.invoke('sys:uninstall', item),
   checkUpdate: () => ipcRenderer.invoke('update:check'),
   installUpdate: (url) => ipcRenderer.invoke('update:install', url),

@@ -791,7 +791,63 @@ async function uninstall(item, { log = () => {} } = {}) {
   return { ok: false, error: '没有可用的卸载方式' };
 }
 
+/* 启动已安装的应用：不动 root，找它自己的 .desktop 入口拉起来 */
+async function launch(item, { log = () => {} } = {}) {
+  if (!isLinux) return { ok: false, error: '当前系统不是 Linux' };
+  const plan = (item && item.install) || {};
+
+  if (plan.snap) {
+    spawn('snap', ['run', plan.snap], { detached: true, stdio: 'ignore' }).unref();
+    log(`› 启动 ${plan.snap}\n`);
+    return { ok: true, target: plan.snap };
+  }
+
+  const pkg = plan.deb || plan.apt || '';
+  if (!pkg) return { ok: false, error: '这个条目没有可启动的程序' };
+
+  const owner = await sh('dpkg-query', ['-L', pkg], () => {}, 15000);
+  const desktops = String(owner.out || '')
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter((f) => f.endsWith('.desktop') && /\/applications\//.test(f));
+
+  if (!desktops.length) {
+    return {
+      ok: false,
+      error: '没找到可启动的桌面入口',
+      hint: '这个包可能只提供命令行工具，或者需要重新登录桌面后启动项才会刷新。'
+    };
+  }
+
+  for (const f of desktops) {
+    const id = path.basename(f);
+    const r = await sh('gtk-launch', [id], () => {}, 12000);
+    if (r.code === 0) {
+      log(`› 启动 ${id}\n`);
+      return { ok: true, target: id };
+    }
+  }
+
+  for (const f of desktops) {
+    try {
+      const txt = fs.readFileSync(f, 'utf8');
+      const m = txt.match(/^\s*Exec\s*=\s*(.+)$/m);
+      if (!m) continue;
+      const cmd = m[1].replace(/%[fFuUdDnNickvm]/g, '').replace(/\s+/g, ' ').trim();
+      if (!cmd) continue;
+      spawn('/bin/sh', ['-c', `exec ${cmd}`], { detached: true, stdio: 'ignore' }).unref();
+      log(`› 启动 ${path.basename(f)}\n`);
+      return { ok: true, target: path.basename(f) };
+    } catch (_) {
+      /* 换下一个 */
+    }
+  }
+
+  return { ok: false, error: '启动失败', hint: '桌面入口存在但拉不起来，可能缺少运行依赖。' };
+}
+
 function cancel() {
+
   if (activeChild) {
     try {
       activeChild.kill('SIGTERM');
@@ -813,6 +869,7 @@ module.exports = {
   install,
   installDeb,
   uninstall,
+  launch,
   listUpdates,
   updatePackages,
   cancel
