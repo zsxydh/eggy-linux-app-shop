@@ -119,7 +119,9 @@ function pickAsset(assets) {
       a &&
       /\.(tar\.xz|tar\.gz|tgz)$/i.test(a.name || '') &&
       !ARCH_SKIP.test(a.name || '') &&
-      /linux/i.test(a.name || '')
+      // 认 linux 字样，或者干脆是 x86_64/amd64 的包；mac/windows 的 tar 一律排除
+      /linux|x86_64|amd64|universal/i.test(a.name || '') &&
+      !/macos|darwin|win(dows)?|osx/i.test(a.name || '')
   );
   const tar = bestBy(tars);
   if (tar) return { kind: 'xz', asset: tar };
