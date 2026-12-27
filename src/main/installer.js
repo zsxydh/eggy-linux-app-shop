@@ -359,19 +359,20 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64, spar
 
   const tmpDir = admitTmp();
   const safe = String(pkg || item.name || 'package').replace(/[^\w.-]/g, '_');
-  // 每次下载都用新的文件名。引擎的续传记录是跟着文件走的，同名复用会把
-  // 上一个版本没下完的分片直接拼进新包 —— 0.5.15 升 0.5.16 就是这么拼出
-  // 一个「大小刚好、内容错位」的坏 deb，装的时候报 gzip 解压失败。
+  // 临时包按「包名-版本号」命名。版本变了文件名就变，引擎的续传记录也就
+  // 接不上上一个版本的残片，不会再拼出一个「大小刚好、内容错位」的坏 deb
+  // （0.5.15 升 0.5.16 就是这么炸的）。自更新没带 version，从下载地址里猜。
+  const guessed = ((String(url || '').match(/[_/-]v?(\d+\.\d+(?:\.\d+)?[\w.]*)/) || [])[1] || '');
+  const ver = String(item.version || plan.version || guessed || '').replace(/[^\w.+-]/g, '_');
+  const dest = path.join(tmpDir, `${safe}${ver ? '-' + ver : ''}.deb`);
   try {
+    const staleRe = new RegExp('^' + safe.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:-[^/]*)?\\.deb$');
     for (const f of fs.readdirSync(tmpDir)) {
-      if (f.startsWith(safe + '-') && f.endsWith('.deb')) {
-        try {
-          fs.unlinkSync(path.join(tmpDir, f));
-        } catch (_) {}
+      if (staleRe.test(f) && path.join(tmpDir, f) !== dest) {
+        cleanPartial(path.join(tmpDir, f));
       }
     }
   } catch (_) {}
-  const dest = path.join(tmpDir, `${safe}-${Date.now().toString(36)}.deb`);
 
   const free = freeBytes(tmpDir);
   if (free >= 0 && free < 32 * 1048576) {
