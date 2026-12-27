@@ -18,7 +18,12 @@ concurrency:
 
 jobs:
   verify:
-    if: contains(github.event.issue.labels.*.name, 'app-submission')
+    # 标签到位、或者标题带 [提交] 都算——用表单提交时标签是自动加的，
+    # 手动新建 issue 只写了标题也让它跑起来，别整条流程被 skip 掉
+    if: >
+      contains(github.event.issue.labels.*.name, 'app-submission') ||
+      startsWith(github.event.issue.title, '[提交]') ||
+      startsWith(github.event.issue.title, '[提交应用]')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

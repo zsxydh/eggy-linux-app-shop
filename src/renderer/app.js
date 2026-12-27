@@ -363,22 +363,9 @@ function renderGrid() {
 const REPO = 'zsxydh/eggy-linux-app-shop';
 
 function openSubmit() {
-  const title = '[提交] 应用名 / 仓库地址';
-  const body = [
-    '**应用名称**：',
-    '',
-    '**仓库地址或官网**：',
-    '',
-    '**包名（可选，deb 包名）**：',
-    '',
-    '**补充说明**：',
-    '',
-    '> 仓库的 Release 里需要有 `.deb` 安装包才能被自动收录。'
-  ].join('\n');
-  const url =
-    `https://github.com/${REPO}/issues/new` +
-    `?labels=app-submission&title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;
-  window.api.openExternal(url);
+  // 走仓库里的 Issue 表单（.github/ISSUE_TEMPLATE/app-submission.yml），
+  // 不是手写 Markdown 正文；标签由表单自己带上
+  window.api.openExternal(`https://github.com/${REPO}/issues/new?template=app-submission.yml`);
 }
 
 const trCache = new Map();

@@ -1,0 +1,43 @@
+name: 提交应用
+description: 推荐一个 Release 里带 .deb 的仓库，加进应用商店索引
+title: "[提交] "
+labels: ["app-submission"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        仓库的 Release 里要有一个 `.deb` 安装包（amd64 或架构无关的 all），没有的话收不进索引。
+
+  - type: input
+    id: appname
+    attributes:
+      label: 应用名称
+      placeholder: 例如 VLC
+    validations:
+      required: true
+
+  - type: input
+    id: repo
+    attributes:
+      label: 仓库地址
+      description: 形如 `https://github.com/owner/repo`
+      placeholder: https://github.com/owner/repo
+    validations:
+      required: true
+
+  - type: input
+    id: pkg
+    attributes:
+      label: 包名（可选）
+      description: 如果知道 deb 包名就填上，方便和已有条目对上
+      placeholder: 例如 vlc
+    validations:
+      required: false
+
+  - type: textarea
+    id: note
+    attributes:
+      label: 补充说明（可选）
+      placeholder: 官网、用途、想要的版本，随便写
+    validations:
+      required: false
