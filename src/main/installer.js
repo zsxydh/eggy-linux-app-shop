@@ -359,7 +359,19 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64, spar
 
   const tmpDir = admitTmp();
   const safe = String(pkg || item.name || 'package').replace(/[^\w.-]/g, '_');
-  const dest = path.join(tmpDir, `${safe}.deb`);
+  // 每次下载都用新的文件名。引擎的续传记录是跟着文件走的，同名复用会把
+  // 上一个版本没下完的分片直接拼进新包 —— 0.5.15 升 0.5.16 就是这么拼出
+  // 一个「大小刚好、内容错位」的坏 deb，装的时候报 gzip 解压失败。
+  try {
+    for (const f of fs.readdirSync(tmpDir)) {
+      if (f.startsWith(safe + '-') && f.endsWith('.deb')) {
+        try {
+          fs.unlinkSync(path.join(tmpDir, f));
+        } catch (_) {}
+      }
+    }
+  } catch (_) {}
+  const dest = path.join(tmpDir, `${safe}-${Date.now().toString(36)}.deb`);
 
   const free = freeBytes(tmpDir);
   if (free >= 0 && free < 32 * 1048576) {
@@ -518,6 +530,36 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64, spar
     log(`✓ 补完，实际 ${mbText(onDisk)}\n`);
   }
 
+  // 字节数对不代表内容对：老分片拼进新包时大小正好也能对上。
+  // 真解一遍 data.tar（dpkg-deb -c），解不开就扔掉重下。
+  const readable = async () => {
+    const r = await sh('dpkg-deb', ['-c', dest], () => {}, 180000);
+    return r.code === 0;
+  };
+  if (!(await readable())) {
+    log('› 这个包解不开（分片可能来自上一个版本），扔掉重下一次\n');
+    logger.write('deb', 'WARN', ['dpkg-deb -c 失败，判定坏包，重新下载']);
+    cleanPartial(dest);
+    try {
+      ctrl = new AbortController();
+      dl = await attempt(connsNow, merged());
+      onDisk = fs.statSync(dest).size;
+    } catch (e) {
+      cleanPartial(dest);
+      return { ok: false, method: 'deb', error: `安装包解压失败，重下也没成功：${String((e && e.message) || e)}` };
+    }
+    if (!(await readable())) {
+      cleanPartial(dest);
+      return {
+        ok: false,
+        method: 'deb',
+        error: '下载下来的安装包是坏的（解压不了），已经清掉残包',
+        hint: '这不是依赖问题。再点一次安装会重新下一个完整的包。'
+      };
+    }
+    log('✓ 重下的包能正常解开\n');
+  }
+
   // 先看包里声明的依赖，能提前告诉用户这包装不装得了
   let depends = '';
   let realPkg = '';
@@ -633,6 +675,18 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64, spar
 
   if (res.code === -2) {
     return { ok: false, method: 'deb', error: '安装超时，授权窗口没有响应' };
+  }
+  // 解压阶段就断了，和依赖半点关系没有，别把这锅扣给依赖
+  const brokenArchive =
+    /internal (?:gzip|zstd|xz|bzip2) read error|invalid distance code|unexpected end of file|cannot copy extracted data|not a debian format archive|archive has no data|corrupt|Bad archive|dpkg-deb: error/i;
+  if (brokenArchive.test(out)) {
+    cleanPartial(dest);
+    return {
+      ok: false,
+      method: 'deb',
+      error: '安装包内容是坏的（dpkg 解压到一半就断了），残包已清掉',
+      hint: '这不是依赖问题：文件本身不完整或拼错了。再点一次安装，会重新下一个完整的包。'
+    };
   }
   if (missing && !/^\(/.test(missing)) {
     cleanPartial(dest);

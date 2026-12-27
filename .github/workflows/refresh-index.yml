@@ -23,7 +23,7 @@ concurrency:
 jobs:
   refresh:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
 
@@ -34,7 +34,7 @@ jobs:
       - name: 抓取并合并所有源
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_MAX_REPOS: '260'
+          GH_MAX_REPOS: '1000'
           PKGCAT_MAX_APPS: '2600'
           PKGCAT_CONCURRENCY: '8'
           SKIP_SOURCES: ${{ github.event.inputs.skip }}

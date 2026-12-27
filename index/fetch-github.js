@@ -12,22 +12,27 @@ const OUT = (() => {
 })();
 const TOKEN = process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '';
 const UA = 'appdock-index/1.0 (+https://github.com/zsxydh/eggy-linux-app-shop)';
-const MAX_REPOS = Math.max(20, Number(process.env.GH_MAX_REPOS) || 240);
-const PER_QUERY = 50;
+const MAX_REPOS = Math.max(20, Number(process.env.GH_MAX_REPOS) || 600);
+const PER_QUERY = 100;
 
 // 撒网用的查询：主题标签比关键词准，关键词只用来补漏。
 // 这里只管「可能发 Linux 包的仓库」宽进，能不能装由 .deb 资产决定。
 const QUERIES = [
-  'topic:linux-app stars:>15 archived:false',
-  'topic:linux-desktop stars:>15 archived:false',
-  'topic:electron-app stars:>30 archived:false',
-  'topic:deb stars:>5 archived:false',
-  'topic:apt stars:>5 archived:false',
-  'topic:gtk stars:>80 archived:false',
-  'topic:qt stars:>80 archived:false',
-  'topic:appimage stars:>15 archived:false',
-  '"linux desktop app" in:description stars:>60 archived:false',
-  '"deb package" in:description stars:>30 archived:false'
+  'topic:linux-app stars:>5 archived:false',
+  'topic:linux-desktop stars:>5 archived:false',
+  'topic:electron-app stars:>20 archived:false',
+  'topic:deb stars:>1 archived:false',
+  'topic:debian-package stars:>1 archived:false',
+  'topic:apt stars:>1 archived:false',
+  'topic:gtk stars:>40 archived:false',
+  'topic:qt stars:>40 archived:false',
+  'topic:tauri-app stars:>20 archived:false',
+  'topic:appimage stars:>5 archived:false',
+  '"linux desktop app" in:description stars:>30 archived:false',
+  '"deb package" in:description stars:>10 archived:false',
+  '"deb 安装包" in:description archived:false',
+  '"提供 deb" in:description archived:false',
+  'linux in:description stars:>100 deb in:readme archived:false'
 ];
 
 // 调试符号、开发包、源码包都不是给人装的
@@ -149,6 +154,7 @@ function normArch(name) {
     if (checked >= budget) break;
     checked += 1;
     const rel = await api(`https://api.github.com/repos/${full}/releases/latest`, 2);
+    if (checked % 25 === 0) await sleep(200); // 别把二级限流撞出来
     if (!rel || rel.draft) continue;
     const asset = pickDeb(rel.assets);
     if (!asset) continue;
