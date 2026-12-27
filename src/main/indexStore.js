@@ -121,13 +121,22 @@ class IndexStore {
     for (const a of this.data.apps || []) {
       if (!a) continue;
       const offers = Array.isArray(a.offers) ? a.offers : [];
-      // 有系统包名的优先走 apt，装完能跟着系统更新；没有再退回 deb 直链
+      // 有系统包名的优先走 apt，装完能跟着系统更新；没有再退 deb 直链，
+      // 再不行就是单文件 AppImage 或 tar.xz（这两条要自己落地、自己建启动器）
       const apt = offers.find((o) => o && o.kind === 'apt' && o.pkg);
       const deb = offers.find((o) => o && o.kind === 'deb' && o.url);
-      const pkg = (apt && apt.pkg) || (deb && deb.pkg) || a.pkg || '';
+      const ai = offers.find((o) => o && o.kind === 'appimage' && o.url);
+      const xz = offers.find((o) => o && o.kind === 'xz' && o.url);
+      const pkg = (apt && apt.pkg) || (deb && deb.pkg) || (ai && ai.pkg) || (xz && xz.pkg) || a.pkg || '';
       if (!pkg) continue;
       const downloadUrl = (deb && deb.url) || a.download_url || '';
-      if (!apt && !downloadUrl) continue;
+      if (!apt && !downloadUrl && !ai && !xz) continue;
+
+      let install;
+      if (apt) install = { apt: apt.pkg };
+      else if (downloadUrl) install = { deb: pkg, url: downloadUrl };
+      else if (ai) install = { appimage: ai.url };
+      else install = { xz: xz.url, xzPkg: pkg };
 
       const cat = CAT_MAP[a.cat] || 'system';
       out.push({
@@ -138,13 +147,13 @@ class IndexStore {
         long: a.summary || '',
         cats: [cat],
         tags: [],
-        install: apt ? { apt: apt.pkg } : { deb: pkg, url: downloadUrl },
+        install,
         homepage: a.website || '',
         license: '—',
         icon: a.icon ? `appdock-icon://icon/${pkg}.png` : null,
         source: a.source || 'spark',
         developer: a.author || '',
-        size: (deb && deb.size) || a.size || 0,
+        size: (deb && deb.size) || (ai && ai.size) || (xz && xz.size) || a.size || 0,
         version: a.version || ''
       });
     }

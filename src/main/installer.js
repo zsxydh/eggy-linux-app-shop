@@ -173,7 +173,7 @@ function listAppImages() {
 }
 
 async function probe() {
-  if (!isLinux) return { linux: false, deb: [], appimage: [] };
+  if (!isLinux) return { linux: false, deb: [], appimage: [], xz: [] };
   const dpkg = await sh('dpkg-query', ['-W', '-f=${Package}\n']);
   const lines = (text) =>
     text
@@ -183,8 +183,21 @@ async function probe() {
   return {
     linux: true,
     deb: dpkg.code === 0 ? lines(dpkg.out) : [],
-    appimage: listAppImages()
+    appimage: listAppImages(),
+    xz: listXz()
   };
+}
+
+/* 从 ~/.local/opt 里认出商店自己解压出来的那些（带 .appdock.json 的） */
+function listXz() {
+  const out = [];
+  try {
+    for (const d of fs.readdirSync(optRoot(), { withFileTypes: true })) {
+      if (!d.isDirectory()) continue;
+      if (fs.existsSync(path.join(optRoot(), d.name, '.appdock.json'))) out.push(d.name);
+    }
+  } catch (_) {}
+  return out;
 }
 
 /* ---------------- 安装 ---------------- */
@@ -334,11 +347,197 @@ async function installAppImage(item, log, connections = 0, signal, splitKb = 64,
   log(`✓ 下载完成 ${mbSize.toFixed(1)} MB，${Number(parts) || 0} 连接，${secs.toFixed(1)} 秒，均速 ${(mbSize / secs).toFixed(2)} MB/s${engine === 'native' ? '（原生引擎）' : '（Python 引擎）'}\n`);
   fs.chmodSync(dest, 0o755);
 
-  if (item.install.appimageDesktop) {
-    writeDesktopEntry(item.name, dest, null);
-    log('› 已创建启动器\n');
-  }
+  // AppImage 不是系统包，装完要自己给个启动器，否则应用菜单里看不到它
+  writeDesktopEntry(item.name, dest, null);
+  log('› 已创建启动器\n');
   return { ok: true, method: 'appimage', target: dest, bytes };
+}
+
+/* ---- tar.xz：解压到 ~/.local/opt/<名字>，在里面找 .desktop 或可执行文件，自己写启动器 ---- */
+
+function optRoot() {
+  const dir = path.join(os.homedir(), '.local', 'opt');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function isExecutable(p) {
+  try {
+    const st = fs.statSync(p);
+    if (!st.isFile() || !(st.mode & 0o111)) return false;
+    const name = path.basename(p);
+    if (/\.(png|jpg|jpeg|svg|ico|desktop|md|txt|json|xml|so|a|dll)$/i.test(name)) return false;
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function findDesktopFiles(root, depth = 0, out = []) {
+  if (depth > 3) return out;
+  let list = [];
+  try {
+    list = fs.readdirSync(root, { withFileTypes: true });
+  } catch (_) {
+    return out;
+  }
+  for (const d of list) {
+    const p = path.join(root, d.name);
+    if (d.isDirectory()) findDesktopFiles(p, depth + 1, out);
+    else if (/\.desktop$/i.test(d.name)) out.push(p);
+  }
+  return out;
+}
+
+function findBinaries(root, depth = 0, out = []) {
+  if (depth > 3) return out;
+  let list = [];
+  try {
+    list = fs.readdirSync(root, { withFileTypes: true });
+  } catch (_) {
+    return out;
+  }
+  for (const d of list) {
+    const p = path.join(root, d.name);
+    if (d.isDirectory()) {
+      if (/(share|doc|icons|locale|man|licenses?)/i.test(d.name)) continue;
+      findBinaries(p, depth + 1, out);
+    } else if (isExecutable(p)) {
+      out.push(p);
+    }
+  }
+  return out;
+}
+
+async function installXz(item, log, connections = 0, signal, splitKb = 64, sparkThreads = 0) {
+  const plan = item.install || {};
+  const url = plan.xz;
+  if (!url) return { ok: false, method: 'xz', error: '缺少下载地址' };
+
+  const safe = safeName(plan.xzPkg || item.name || 'package');
+  const tmpDir = admitTmp();
+  const ver = String(item.version || '').replace(/[^\w.+-]/g, '_') || 'x';
+  const tmpFile = path.join(tmpDir, `${safe}-${ver}.tar.xz`);
+  try {
+    for (const f of fs.readdirSync(tmpDir)) {
+      if (f.startsWith(safe + '-') && /\.tar\.(xz|gz)$/i.test(f)) cleanPartial(path.join(tmpDir, f));
+    }
+  } catch (_) {}
+
+  log(`› 下载 tar 包到 ${tmpFile}\n`);
+  let lastLog = 0;
+  const onProgress = (p) => {
+    if (!p || p.done) return;
+    const now = Date.now();
+    const total = Number(p.total) || 0;
+    const got = Number(p.got) || 0;
+    if (now - lastLog < 2000 && !total) return;
+    lastLog = now;
+    const pct = total ? `${Math.floor((got / total) * 100)}%` : '';
+    const mb = `${(got / 1048576).toFixed(1)}${total ? `/${(total / 1048576).toFixed(1)}` : ''} MB`;
+    log(`   [py] ${pct} ${mb}  ${(Number(p.speed) || 0).toFixed(2)} MB/s  ${Number(p.parts) || 0} 连接\n`);
+  };
+
+  let dl = null;
+  for (let round = 0; round < 2; round += 1) {
+    try {
+      dl = await downloader.download(url, tmpFile, {
+        connections: round ? 1 : connections,
+        splitKb,
+        sparkThreads,
+        signal: round ? null : signal,
+        onProgress
+      });
+      break;
+    } catch (e) {
+      if (round === 1) {
+        cleanPartial(tmpFile);
+        return { ok: false, method: 'xz', error: `下载失败：${String((e && e.message) || e)}` };
+      }
+      log('› 下载断了，续一次\n');
+    }
+  }
+  if (!dl) {
+    cleanPartial(tmpFile);
+    return { ok: false, method: 'xz', error: '下载没有成功' };
+  }
+  const mbSize = (Number(dl.bytes) || 0) / 1048576;
+  log(`✓ 下载完成 ${mbSize.toFixed(1)} MB，${Number(dl.parts) || 0} 连接\n`);
+
+  const root = path.join(optRoot(), safe);
+  try {
+    fs.rmSync(root, { recursive: true, force: true });
+  } catch (_) {}
+  fs.mkdirSync(root, { recursive: true });
+
+  log('› 解压\n');
+  const tar = await sh('tar', ['-xf', tmpFile, '-C', root], log, 600000);
+  cleanPartial(tmpFile);
+  if (tar.code !== 0) {
+    try {
+      fs.rmSync(root, { recursive: true, force: true });
+    } catch (_) {}
+    return { ok: false, method: 'xz', error: `解压失败（tar 退出码 ${tar.code}）` };
+  }
+
+  // 多数包是单层目录，剥掉那层，后面找东西更简单
+  let base = root;
+  try {
+    const top = fs.readdirSync(root);
+    if (top.length === 1 && fs.statSync(path.join(root, top[0])).isDirectory()) base = path.join(root, top[0]);
+  } catch (_) {}
+
+  // 优先用它自带的 .desktop 里的 Exec；没有就在包里挑一个可执行文件
+  let execPath = '';
+  const desks = findDesktopFiles(base);
+  if (desks.length) {
+    for (const d of desks) {
+      try {
+        const txt = fs.readFileSync(d, 'utf8');
+        const m = txt.match(/^\s*Exec\s*=\s*(.+)$/m);
+        if (!m) continue;
+        const cmd = m[1].replace(/%[fFuUdDnNickvm]/g, '').replace(/\s+/g, ' ').trim();
+        const first = cmd.split(' ')[0];
+        if (path.isAbsolute(first) && fs.existsSync(first)) {
+          execPath = cmd;
+          break;
+        }
+        const inPkg = path.join(base, first.replace(/^\.\//, ''));
+        if (fs.existsSync(inPkg)) {
+          execPath = `"${inPkg}"`;
+          break;
+        }
+      } catch (_) {}
+    }
+  }
+  if (!execPath) {
+    const bins = findBinaries(base);
+    const pickBin =
+      bins.find((b) => new RegExp('^' + safe.replace(/[^\w]/g, '.') + '$', 'i').test(path.basename(b))) ||
+      bins.find((b) => /bin$/.test(path.dirname(b))) ||
+      bins[0];
+    if (pickBin) execPath = `"${pickBin}"`;
+  }
+
+  if (!execPath) {
+    return {
+      ok: false,
+      method: 'xz',
+      error: '解压完了，但包里找不到能启动的程序',
+      hint: '这个 tar 包可能只是运行库或源码，去官网看看有没有更合适的安装包。'
+    };
+  }
+
+  writeDesktopEntry(item.name, execPath, null);
+  try {
+    fs.writeFileSync(
+      path.join(root, '.appdock.json'),
+      JSON.stringify({ name: item.name, pkg: safe, exec: execPath, url, version: ver, at: new Date().toISOString() }),
+      'utf8'
+    );
+  } catch (_) {}
+  log(`› 已解压到 ${root}，启动器指向 ${execPath}\n`);
+  return { ok: true, method: 'xz', target: root, exec: execPath };
 }
 
 async function installDeb(item, log, connections = 0, signal, splitKb = 64, sparkThreads = 0) {
@@ -742,6 +941,7 @@ async function install(item, { log = () => {}, connections = 0, signal = null, s
   if (plan.apt) return installApt(plan.apt, log);
   if (plan.deb && plan.url) return installDeb(item, log, connections, signal, splitKb, sparkThreads);
   if (plan.appimage) return installAppImage(item, log, connections, signal, splitKb, sparkThreads);
+  if (plan.xz) return installXz(item, log, connections, signal, splitKb, sparkThreads);
   if (plan.snap) {
     log(`› 通过 snap 安装 ${plan.snap}\n`);
     const res = await sh('pkexec', ['snap', 'install', plan.snap], log, 600000);
@@ -822,6 +1022,29 @@ async function uninstall(item, { log = () => {} } = {}) {
     log('当前运行环境不是 Linux，卸载动作无法执行。\n');
     return { ok: false, error: '当前系统不是 Linux', hint: '该应用需要在 Linux 桌面上卸载。' };
   }
+  // 商店自己解压的那些不归包管理器管，直接删目录和启动器
+  if (plan.xz) {
+    const safe = safeName(plan.xzPkg || 'package');
+    const root = path.join(optRoot(), safe);
+    try {
+      fs.rmSync(root, { recursive: true, force: true });
+    } catch (_) {}
+    try {
+      fs.unlinkSync(path.join(os.homedir(), '.local', 'share', 'applications', `appdock-${safe}.desktop`));
+    } catch (_) {}
+    log(`› 已删除 ${root}\n`);
+    return { ok: true, method: 'xz', target: root };
+  }
+  if (plan.appimage) {
+    const dest = path.join(os.homedir(), 'Applications', `${safeName(item.name)}.AppImage`);
+    try {
+      fs.unlinkSync(dest);
+    } catch (_) {}
+    try {
+      fs.unlinkSync(path.join(os.homedir(), '.local', 'share', 'applications', `appdock-${safeName(item.name)}.desktop`));
+    } catch (_) {}
+    return { ok: true, method: 'appimage', target: dest };
+  }
   if (plan.deb) {
     log(`› 卸载 ${plan.deb}\n`);
     const res = await sh('pkexec', ['apt-get', 'remove', '-y', plan.deb], log, 600000);
@@ -855,6 +1078,28 @@ async function launch(item, { log = () => {} } = {}) {
     spawn('snap', ['run', plan.snap], { detached: true, stdio: 'ignore' }).unref();
     log(`› 启动 ${plan.snap}\n`);
     return { ok: true, target: plan.snap };
+  }
+
+  // 商店自己解压的：manifest 里记着启动命令，直接拉
+  if (plan.xz) {
+    const man = path.join(optRoot(), safeName(plan.xzPkg || 'package'), '.appdock.json');
+    try {
+      const j = JSON.parse(fs.readFileSync(man, 'utf8'));
+      if (j && j.exec) {
+        spawn('/bin/sh', ['-c', `exec ${j.exec}`], { detached: true, stdio: 'ignore' }).unref();
+        log(`› 启动 ${j.exec}\n`);
+        return { ok: true, target: j.exec };
+      }
+    } catch (_) {}
+    return { ok: false, error: '这个应用没有记录启动命令', hint: '重新安装一次就能修好启动项。' };
+  }
+
+  if (plan.appimage) {
+    const dest = path.join(os.homedir(), 'Applications', `${safeName(item.name)}.AppImage`);
+    if (!fs.existsSync(dest)) return { ok: false, error: `AppImage 不在 ${dest}，可能已经删掉了` };
+    spawn(dest, [], { detached: true, stdio: 'ignore' }).unref();
+    log(`› 启动 ${dest}\n`);
+    return { ok: true, target: dest };
   }
 
   const pkg = plan.deb || plan.apt || '';

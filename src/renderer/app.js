@@ -12,7 +12,7 @@ const state = {
   cat: 'all',
   q: '',
   favs: new Set(),
-  installed: { deb: [], appimage: [] },
+  installed: { deb: [], appimage: [], xz: [] },
   tools: null,
   platform: 'linux',
   current: null,
@@ -104,6 +104,7 @@ function methodsOf(app) {
   if (app.install.apt) list.push('apt');
   if (app.install.snap) list.push('Snap');
   if (app.install.appimage) list.push('AppImage');
+  if (app.install.xz) list.push('tar.xz');
   return list;
 }
 
@@ -111,6 +112,10 @@ function isInstalled(app) {
   const i = app.install || {};
   if (i.deb && state.installed.deb.includes(i.deb)) return true;
   if (i.apt && state.installed.deb.includes(i.apt)) return true;
+  if (i.xz) {
+    const key = String(i.xzPkg || '').replace(/[^\w.\-]+/g, '-');
+    if ((state.installed.xz || []).includes(key)) return true;
+  }
   if (i.appimage) {
     const key = `${app.name.replace(/[^\w.\-]+/g, '-')}.AppImage`.toLowerCase();
     if (state.installed.appimage.some((n) => n.toLowerCase() === key)) return true;
@@ -129,6 +134,10 @@ function commandOf(app) {
   if (i.appimage) {
     const name = `${app.name.replace(/[^\w.\-]+/g, '-')}.AppImage`;
     return `wget -O ~/Applications/${name} "${i.appimage}" && chmod +x ~/Applications/${name}`;
+  }
+  if (i.xz) {
+    const name = String(i.xzPkg || app.name).replace(/[^\w.\-]+/g, '-');
+    return `wget -O /tmp/${name}.tar.xz "${i.xz}" && mkdir -p ~/.local/opt/${name} && tar -xf /tmp/${name}.tar.xz -C ~/.local/opt/${name}`;
   }
   return `# 请前往官网下载：${app.homepage}`;
 }
@@ -671,7 +680,7 @@ function openDrawer(app) {
     ['分类', (app.cats || []).map((c) => (state.categories.find((x) => x.id === c) || {}).name || c).join(' / ')],
     ['安装方式', methodsOf(app).join(' · ') || '官网下载'],
     ['下载体积', sizeText],
-    ['软件包', app.install.deb || app.install.apt || app.install.snap || '—'],
+    ['软件包', app.install.deb || app.install.apt || app.install.snap || app.install.xzPkg || '—'],
     ['许可证', app.license || '—'],
     ['官网', (app.homepage || '').replace(/^https?:\/\//, '')]
   ];
@@ -825,7 +834,7 @@ async function refreshProbe() {
   try {
     state.installed = await window.api.probe();
   } catch (_) {
-    state.installed = { deb: [], appimage: [] };
+    state.installed = { deb: [], appimage: [], xz: [] };
   }
 }
 

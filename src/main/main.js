@@ -254,6 +254,25 @@ function createWindow() {
             })()`);
             await sleep(400);
           }
+          if (process.argv.includes('--shot-xz')) {
+            // fake a tar.xz item to eyeball the detail sheet + installed state
+            await win.webContents.executeJavaScript(`(() => {
+              const fake = {
+                id: 'fake-xz', name: 'Ghost Downloader', pkg: 'Ghost-Downloader',
+                version: '4.7.1', size: 118000000, cats: ['dev'], tags: ['tar.xz'],
+                desc: '多线程下载器，官方只发 tar.xz 和 AppImage，没有 deb 包。',
+                homepage: 'https://github.com/XiaoYouChR/Ghost-Downloader-3',
+                license: 'GPL-3.0',
+                install: { xz: 'https://example.com/gh.tar.xz', xzPkg: 'Ghost-Downloader' }
+              };
+              const done = process_argv_flag;
+              if (done) state.installed.xz = ['Ghost-Downloader'];
+              openDrawer(fake);
+              return methodsOf(fake).join(',');
+            })()`.replace('process_argv_flag', process.argv.includes('--shot-installed') ? 'true' : 'false'))
+              .then((s) => console.log('xz fake methods:', s));
+            await sleep(700);
+          }
           if (withCtx) {            await win.webContents.executeJavaScript(`(() => {
               const card = document.querySelector('.card');
               if (!card) return;

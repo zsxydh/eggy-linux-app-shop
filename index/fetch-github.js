@@ -87,6 +87,46 @@ function pickDeb(assets) {
   return usable.sort((a, b) => rank(a.name) - rank(b.name) || b.download_count - a.download_count)[0];
 }
 
+// arm/32 位包在 x86 桌面上装不了
+const ARCH_SKIP = /(aarch64|arm64|armv7|armhf|armel|\barm\b|i386|i686|riscv|ppc|s390|source|src)/i;
+
+function archRank(n) {
+  const s = String(n || '').toLowerCase();
+  if (/amd64|x86_64|x64|linux-64/.test(s)) return 0;
+  if (/(^|[^a-z])all([^a-z]|$)|noarch|universal/.test(s)) return 1;
+  return 9;
+}
+
+function bestBy(pool, extra) {
+  return pool
+    .filter((a) => archRank(a.name) < 9 && (!extra || extra(a)))
+    .sort((a, b) => archRank(a.name) - archRank(b.name) || (b.download_count || 0) - (a.download_count || 0))[0] || null;
+}
+
+// 一个 release 只能挑一个安装方式：deb 优先（能跟着 apt 更新），
+// 然后是 AppImage（单文件、免解压），最后是 tar.xz（解压到 ~/.local/opt）
+function pickAsset(assets) {
+  if (!Array.isArray(assets)) return null;
+  const deb = pickDeb(assets);
+  if (deb) return { kind: 'deb', asset: deb };
+
+  const appImages = assets.filter((a) => a && /\.appimage$/i.test(a.name || '') && !ARCH_SKIP.test(a.name || ''));
+  const ai = bestBy(appImages);
+  if (ai) return { kind: 'appimage', asset: ai };
+
+  const tars = assets.filter(
+    (a) =>
+      a &&
+      /\.(tar\.xz|tar\.gz|tgz)$/i.test(a.name || '') &&
+      !ARCH_SKIP.test(a.name || '') &&
+      /linux/i.test(a.name || '')
+  );
+  const tar = bestBy(tars);
+  if (tar) return { kind: 'xz', asset: tar };
+
+  return null;
+}
+
 // release 正文第一行经常是 "What's Changed" 这种废话，往下找真正的描述
 const NOISE =
   /^(changelog|what'?s changed\??|full changelog.*|release date:?|new features?|features?|bug ?fixes?.*|fixes|changes|release|update|更新|更新内容|修复|变更|[a-z]{3}, \d{1,2} [a-z]{3} \d{4}.*)$/i;
@@ -146,18 +186,21 @@ function normArch(name) {
     await sleep(2500); // Search API 30 次/分钟，留点余量
   }
 
-  // 2. 逐个看最新 release 里有没有 deb
+  // 2. 逐个看最新 release 里有没有能装的包（deb / AppImage / tar.xz）
   const apps = [];
   let checked = 0;
   const budget = MAX_REPOS + extras.length;
+  const kinds = { deb: 0, appimage: 0, xz: 0 };
   for (const [full, r] of repos) {
     if (checked >= budget) break;
     checked += 1;
     const rel = await api(`https://api.github.com/repos/${full}/releases/latest`, 2);
     if (checked % 25 === 0) await sleep(200); // 别把二级限流撞出来
     if (!rel || rel.draft) continue;
-    const asset = pickDeb(rel.assets);
-    if (!asset) continue;
+    const pick = pickAsset(rel.assets);
+    if (!pick || !pick.asset) continue;
+    const asset = pick.asset;
+    kinds[pick.kind] = (kinds[pick.kind] || 0) + 1;
 
     const owner = (r.owner && r.owner.login) || full.split('/')[0];
     apps.push({
@@ -175,6 +218,17 @@ function normArch(name) {
       category: 'GitHub 开源',
       file: asset.name,
       download_url: asset.browser_download_url,
+      offers: [
+        {
+          kind: pick.kind,
+          source: 'github',
+          pkg: r.name,
+          url: asset.browser_download_url,
+          size: Number(asset.size) || 0,
+          arch: normArch(asset.name),
+          file: asset.name
+        }
+      ],
       icon: (r.owner && r.owner.avatar_url) || '',
       website: r.html_url,
       author: owner,
@@ -198,7 +252,7 @@ function normArch(name) {
   fs.mkdirSync(path.dirname(path.resolve(OUT)), { recursive: true });
   fs.writeFileSync(OUT, JSON.stringify(payload), 'utf8');
   console.log(
-    `检查 ${checked} 个仓库，收录 ${apps.length} 个带 deb 的，写入 ${OUT} ` +
+    `检查 ${checked} 个仓库，收录 ${apps.length} 个（deb ${kinds.deb || 0} / AppImage ${kinds.appimage || 0} / tar.xz ${kinds.xz || 0}），写入 ${OUT} ` +
       (fs.statSync(OUT).size / 1024).toFixed(1) + ' KB'
   );
 })().catch((e) => {
