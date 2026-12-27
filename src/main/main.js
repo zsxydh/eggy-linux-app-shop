@@ -246,6 +246,9 @@ function createWindow() {
           }
           if (process.argv.includes('--shot-submit')) {
             await win.webContents.executeJavaScript(`(() => {
+              const q = document.getElementById('search');
+              if (q) { q.value = 'zzzz-no-such-app'; state.q = q.value; }
+              renderGrid();
               const el = document.querySelector('.submit-card');
               if (el) el.scrollIntoView({ block: 'center' });
             })()`);

@@ -304,7 +304,8 @@ function renderGrid() {
     ? `“${state.q}” 的搜索结果 · ${list.length} 个`
     : `${list.length} 个应用${state.cat === 'fav' ? '，点卡片右侧星标可取消收藏' : ''}`;
 
-  $('#empty').classList.toggle('hidden', list.length > 0);
+  const showSubmit = state.cat === 'all' || !!state.q.trim();
+  $('#empty').classList.toggle('hidden', list.length > 0 || showSubmit);
 
   const oldBar = document.getElementById('upd-bar');
   if (oldBar) oldBar.remove();
@@ -343,7 +344,8 @@ function renderGrid() {
     grid.append(el('div', 'more-hint', `只显示前 ${MAX} 个，共 ${list.length} 个 · 用搜索或分类缩小范围`));
   }
 
-  if (!state.q.trim() && state.cat === 'all') {
+  if (showSubmit) {
+    // 卡本身不是按钮：点卡片什么都不发生，只有下面这颗按钮会跳去开 Issue
     const sub = el('div', 'card submit-card');
     sub.append(el('div', 'submit-title', '没找到你心爱的应用吗？'));
     sub.append(el('div', 'submit-desc', '给我一个仓库地址或包名，我把它加进索引'));
@@ -353,6 +355,7 @@ function renderGrid() {
       openSubmit();
     });
     sub.append(btn);
+    if (!list.length) sub.classList.add('solo');
     grid.append(sub);
   }
 }
@@ -675,9 +678,12 @@ function openDrawer(app) {
   for (const t of app.tags || []) tags.append(el('span', 'chip', t));
 
   const meta = el('dl', 'meta');
+  const sizeMb = Number(app.size) || 0;
+  const sizeText = sizeMb > 0 ? `${(sizeMb / 1048576).toFixed(1)} MB` : '软件源里没写体积';
   const rows = [
     ['分类', (app.cats || []).map((c) => (state.categories.find((x) => x.id === c) || {}).name || c).join(' / ')],
     ['安装方式', methodsOf(app).join(' · ') || '官网下载'],
+    ['下载体积', sizeText],
     ['软件包', app.install.deb || app.install.apt || app.install.snap || '—'],
     ['许可证', app.license || '—'],
     ['官网', (app.homepage || '').replace(/^https?:\/\//, '')]
