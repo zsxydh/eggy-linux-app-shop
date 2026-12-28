@@ -442,7 +442,7 @@ async function installXz(item, log, connections = 0, signal, splitKb = 64, spark
   for (let round = 0; round < 2; round += 1) {
     try {
       dl = await downloader.download(url, tmpFile, {
-        connections: round ? 1 : connections,
+        connections,
         splitKb,
         sparkThreads,
         signal: round ? null : signal,
@@ -597,17 +597,7 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64, spar
   let declaredTotal = 0;
   let lastGot = 0;
   let stallSince = 0;
-  let needSmall = 0;
   const STALL_MS = 12000;
-  // 小包用几十上百条连接反而更慢：分片细、握手多、尾部排队。按大小自动收一收。
-  const smallConns = (total) => {
-    const mb = total / 1048576;
-    if (mb <= 4) return 2;
-    if (mb <= 10) return 4;
-    if (mb <= 30) return 8;
-    if (mb <= 80) return 16;
-    return 0;
-  };
   const attempt = (conns, sig) =>
     downloader.download(url, dest, {
       connections: conns,
@@ -630,13 +620,6 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64, spar
           if (f >= 0 && total > f) {
             shortSpace = `磁盘空间不够：这个包 ${mbText(total)}，${tmpDir} 只剩 ${mbText(f)}`;
             log('✗ ' + shortSpace + '\n');
-            ctrl.abort();
-            return;
-          }
-          const cap = smallConns(total);
-          if (cap && conns > cap) {
-            needSmall = cap;
-            log(`› 这个包只有 ${mbText(total)}，${conns} 条连接反而更慢，改成 ${cap} 条重下\n`);
             ctrl.abort();
             return;
           }
@@ -677,11 +660,6 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64, spar
     } catch (e) {
       const errText = String((e && e.message) || e);
       if (shortSpace) return fail(shortSpace);
-      if (needSmall) {
-        connsNow = needSmall;
-        needSmall = 0;
-        continue;
-      }
       // 卡住了（看门狗触发、或引擎尾部报错）：只要有进度就续传补完，不必整包重下
       if (round < 2 && (stallSince || lastPct >= 90) && lastPct > 0) {
         connsNow = 1;
