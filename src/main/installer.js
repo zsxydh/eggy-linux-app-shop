@@ -80,11 +80,31 @@ function sh(cmd, args, onLog, timeoutMs = 0, label = '') {
 
 async function detectTools() {
   if (!isLinux) {
-    return { linux: false, apt: false, snap: false, pkexec: false };
+    return { linux: false, apt: false, snap: false, pkexec: false, pkexecUsable: false, pkexecWhy: '' };
   }
   const has = async (bin) => (await sh('which', [bin])).code === 0;
   const [apt, snap, pkexec] = await Promise.all([has('apt-get'), has('snap'), has('pkexec')]);
-  return { linux: true, apt, snap, pkexec };
+  // pkexec 靠 setuid root 才能提权：权限位被改过就只剩「must be setuid root」这一句，
+  // 说成「未取得授权」会把人往错方向带，这里提前查出来
+  let pkexecUsable = false;
+  let pkexecWhy = '';
+  if (pkexec) {
+    const which = await sh('which', ['pkexec']);
+    const bin = String(which.out || '').trim().split('\n')[0];
+    try {
+      const st = fs.statSync(bin);
+      const okMode = Boolean(st.mode & 0o4000);
+      const okOwner = st.uid === 0;
+      if (!okMode || !okOwner) {
+        pkexecWhy = `${bin} 没有 setuid root 权限（当前 ${st.uid === 0 ? 'root' : 'uid ' + st.uid}:${(st.mode & 0o7777).toString(8)}），系统不让它提权`;
+      } else {
+        pkexecUsable = true;
+      }
+    } catch (e) {
+      pkexecWhy = `读不到 ${bin} 的权限：${String((e && e.message) || e)}`;
+    }
+  }
+  return { linux: true, apt, snap, pkexec, pkexecUsable, pkexecWhy };
 }
 
 /* ---------------- 提权 ---------------- */
@@ -98,6 +118,14 @@ async function ensureAuth(log = () => {}) {
       ok: false,
       error: '缺少 pkexec（polkit）',
       hint: '请到终端手动执行：sudo apt install ./<文件名>.deb'
+    };
+  }
+  if (!tools.pkexecUsable) {
+    log('✗ ' + tools.pkexecWhy + '\n');
+    return {
+      ok: false,
+      error: 'pkexec 没有提权权限，弹不出授权窗口',
+      hint: `${tools.pkexecWhy}。修回来：sudo chown root:root /usr/bin/pkexec && sudo chmod 4755 /usr/bin/pkexec`
     };
   }
   log('› 先请求系统授权，会弹出授权窗口\n');
@@ -279,6 +307,14 @@ async function installApt(pkg, log) {
       method: 'apt',
       error: '缺少 pkexec（polkit），无法弹出提权窗口',
       hint: `请改用终端执行：sudo apt install ${pkg}`
+    };
+  }
+  if (!tools.pkexecUsable) {
+    return {
+      ok: false,
+      method: 'apt',
+      error: 'pkexec 没有提权权限，弹不出授权窗口',
+      hint: `${tools.pkexecWhy}。修回来：sudo chown root:root /usr/bin/pkexec && sudo chmod 4755 /usr/bin/pkexec`
     };
   }
   // apt-fast 是 apt 的多线程前端，装了就用它，没装就退回 apt-get
@@ -553,6 +589,14 @@ async function installDeb(item, log, connections = 0, signal, splitKb = 64, spar
       method: 'deb',
       error: '缺少 pkexec（polkit），无法弹出提权窗口',
       hint: '请到终端手动执行：sudo apt install ./<文件名>.deb'
+    };
+  }
+  if (!tools.pkexecUsable) {
+    return {
+      ok: false,
+      method: 'deb',
+      error: 'pkexec 没有提权权限，弹不出授权窗口',
+      hint: `${tools.pkexecWhy}。修回来：sudo chown root:root /usr/bin/pkexec && sudo chmod 4755 /usr/bin/pkexec`
     };
   }
 

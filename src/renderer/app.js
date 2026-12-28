@@ -858,7 +858,8 @@ function renderEnvBar() {
   bar.classList.add('ok');
   const parts = [`已装 ${state.installed.deb.length} 个 deb 应用`];
   if (state.tools.apt) parts.push('apt 可用');
-  if (state.tools.pkexec) parts.push('提权正常');
+  if (state.tools.pkexecUsable) parts.push('提权正常');
+  else if (state.tools.pkexec) parts.push('pkexec 已失去 setuid 权限，装不了东西');
   else parts.push('缺少 pkexec，安装可能失败');
   bar.textContent = parts.join(' · ');
 }
