@@ -577,40 +577,6 @@ function flyCard(cardEl, adding) {
   };
 }
 
-function flyHeart(fromEl, adding) {
-  const target = document.querySelector('.cat[data-kind="fav"]');
-  if (!target || !fromEl) return;
-  const a = fromEl.getBoundingClientRect();
-  const b = target.getBoundingClientRect();
-  const heart = el('div', 'fly-heart');
-  heart.textContent = '\u2665';
-  heart.style.left = a.left + a.width / 2 - 9 + 'px';
-  heart.style.top = a.top + a.height / 2 - 9 + 'px';
-  heart.classList.toggle('off', !adding);
-  document.body.append(heart);
-  const dx = b.left + b.width / 2 - (a.left + a.width / 2);
-  const dy = b.top + b.height / 2 - (a.top + a.height / 2);
-  const midX = dx * 0.55;
-  const midY = dy * 0.55 - 70;
-  const anim = heart.animate(
-    [
-      { transform: 'translate(0, 0) scale(0.4) rotate(-12deg)', opacity: 0 },
-      { transform: 'translate(' + midX + 'px, ' + midY + 'px) scale(1.6) rotate(8deg)', opacity: 1, offset: 0.45 },
-      { transform: 'translate(' + dx + 'px, ' + dy + 'px) scale(0.3) rotate(0deg)', opacity: 0 }
-    ],
-    { duration: 760, easing: 'cubic-bezier(0.3, 0.7, 0.4, 1)' }
-  );
-  anim.onfinish = () => {
-    heart.remove();
-    if (!adding) return;
-    const badge = target.querySelector('.cat-badge') || target;
-    badge.animate(
-      [{ transform: 'scale(1)' }, { transform: 'scale(1.28)' }, { transform: 'scale(1)' }],
-      { duration: 320, easing: 'ease-out' }
-    );
-  };
-}
-
 function toggleFav(id) {
   if (state.favs.has(id)) state.favs.delete(id);
   else state.favs.add(id);
@@ -865,22 +831,6 @@ function renderEnvBar() {
 }
 
 /* ---------------- 设置面板 ---------------- */
-
-function paintBadge(badge, result) {
-  badge.className = 'badge';
-  if (result && result.ok) {
-    badge.classList.add('good');
-    const parts = [`${result.ms}ms`];
-    if (typeof result.mbps === 'number') parts.push(`${result.mbps}MB/s`);
-    badge.textContent = parts.join(' · ');
-  } else if (result && result.error) {
-    badge.classList.add('bad');
-    badge.textContent = '连不上';
-  } else {
-    badge.classList.add('bad');
-    badge.textContent = result && result.status ? `HTTP ${result.status}` : '不可用';
-  }
-}
 
 async function openSourceModal() {
   $('#modal-mask').classList.add('show');
